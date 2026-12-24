@@ -36,7 +36,7 @@ jobs:
           test -n "$SUPABASE_ANON_KEY" || (echo "SUPABASE_ANON_KEY missing" && exit 1)
 
       - name: Build APK
-        run: gradle --no-daemon clean :app:assembleDebug
+        run: gradle --no-daemon clean :app:assembleDebug --stacktrace --info
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
