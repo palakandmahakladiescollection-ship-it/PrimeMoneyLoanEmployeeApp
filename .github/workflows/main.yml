@@ -1,3 +1,4 @@
+
 name: Build Prime Money Loan Employee App
 
 on:
@@ -9,6 +10,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
 
     steps:
       - name: Checkout source
@@ -24,6 +29,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Check Supabase secrets
+        run: |
+          test -n "$SUPABASE_URL" || (echo "SUPABASE_URL missing" && exit 1)
+          test -n "$SUPABASE_ANON_KEY" || (echo "SUPABASE_ANON_KEY missing" && exit 1)
 
       - name: Build APK
         run: gradle --no-daemon clean :app:assembleDebug
