@@ -10,11 +10,9 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 
 class MainActivity : Activity() {
 
-    private lateinit var layout: LinearLayout
     private lateinit var emailInput: EditText
     private lateinit var passwordInput: EditText
     private lateinit var loginButton: Button
@@ -29,7 +27,7 @@ class MainActivity : Activity() {
     }
 
     private fun showLoginScreen() {
-        layout = LinearLayout(this)
+        val layout = LinearLayout(this)
         layout.orientation = LinearLayout.VERTICAL
         layout.gravity = Gravity.CENTER
         layout.setPadding(40, 40, 40, 40)
@@ -83,11 +81,10 @@ class MainActivity : Activity() {
 
             Thread {
                 try {
-                    val session = authenticate(email, password)
+                    val profile = authenticate(email, password)
 
                     runOnUiThread {
-                        loginButton.isEnabled = true
-                        showHomeScreen(session)
+                        showHomeScreen(profile)
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
@@ -99,7 +96,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun authenticate(email: String, password: String): JSONObject {
+    private fun authenticate(
+        email: String,
+        password: String
+    ): JSONObject {
+
         val authBody = JSONObject()
         authBody.put("email", email)
         authBody.put("password", password)
@@ -109,7 +110,7 @@ class MainActivity : Activity() {
             "POST",
             authBody.toString(),
             null
-        )
+        ) as JSONObject
 
         val accessToken = authResponse.getString("access_token")
         val userId = authResponse.getJSONObject("user").getString("id")
@@ -148,30 +149,38 @@ class MainActivity : Activity() {
         body: String?,
         token: String?
     ): Any {
+
         val connection = URL(address).openConnection() as HttpURLConnection
 
         try {
             connection.requestMethod = method
             connection.connectTimeout = 15000
             connection.readTimeout = 15000
+
             connection.setRequestProperty("apikey", supabaseKey)
             connection.setRequestProperty("Accept", "application/json")
 
             if (token != null) {
-                connection.setRequestProperty("Authorization", "Bearer $token")
+                connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $token"
+                )
             }
 
             if (body != null) {
                 connection.doOutput = true
                 connection.setRequestProperty(
-                    "Content-Type", "application/json"
+                    "Content-Type",
+                    "application/json"
                 )
+
                 connection.outputStream.use {
                     it.write(body.toByteArray(Charsets.UTF_8))
                 }
             }
 
             val code = connection.responseCode
+
             val stream = if (code in 200..299) {
                 connection.inputStream
             } else {
@@ -187,12 +196,14 @@ class MainActivity : Activity() {
                     JSONObject(response).optString(
                         "message",
                         JSONObject(response).optString(
-                            "msg", "Request failed"
+                            "msg",
+                            "Request failed"
                         )
                     )
                 } catch (_: Exception) {
                     "Request failed ($code)"
                 }
+
                 throw Exception(message)
             }
 
@@ -201,6 +212,7 @@ class MainActivity : Activity() {
             } else {
                 JSONObject(response)
             }
+
         } finally {
             connection.disconnect()
         }
@@ -225,6 +237,7 @@ class MainActivity : Activity() {
 
         val logout = Button(this)
         logout.text = "LOGOUT"
+
         logout.setOnClickListener {
             showLoginScreen()
         }
