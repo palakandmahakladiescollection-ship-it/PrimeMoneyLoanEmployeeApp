@@ -1,3 +1,4 @@
+
 package com.primemoneyloan.employee
 
 import android.Manifest
@@ -11,13 +12,11 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
 import android.provider.MediaStore
 import android.telecom.TelecomManager
-import android.view.Gravity
 import android.view.View
 import android.widget.*
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -28,52 +27,65 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-class MainActivity : Activity(), LocationListener {
+class MainActivity : Activity() {
 
     private val executor = Executors.newSingleThreadExecutor()
+
     private val prefs by lazy {
         getSharedPreferences("prime_money_loan", Context.MODE_PRIVATE)
     }
 
+    private val supabaseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+    private val supabaseKey = BuildConfig.SUPABASE_ANON_KEY
+
     private var accessToken = ""
     private var employeeId = ""
     private var employeeName = ""
-    private var currentLeadId = ""
-    private var currentLeadMobile = ""
+
     private var currentLocation: Location? = null
     private var selfieBitmap: Bitmap? = null
+
     private var attendanceId = ""
     private var checkInTime = ""
     private var checkOutTime = ""
-    private var selectedSim: android.telecom.PhoneAccountHandle? = null
 
-    private lateinit var root: LinearLayout
+    private var currentLeadId = ""
+    private var currentLeadMobile = ""
+
+    private var selectedSim: android.telecom.PhoneAccountHandle? = null
+    private var simAccounts = listOf<android.telecom.PhoneAccountHandle>()
+
     private lateinit var content: LinearLayout
+    private lateinit var pageContainer: LinearLayout
     private lateinit var statusText: TextView
-    private lateinit var locationText: TextView
+
     private lateinit var attendanceText: TextView
+    private lateinit var locationText: TextView
+    private lateinit var selfieText: TextView
     private lateinit var leadText: TextView
     private lateinit var simSpinner: Spinner
     private lateinit var dispositionSpinner: Spinner
     private lateinit var remarksInput: EditText
-
-    private val supabaseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
-    private val supabaseKey = BuildConfig.SUPABASE_ANON_KEY
 
     companion object {
         private const val REQ_LOCATION = 101
         private const val REQ_CAMERA = 102
         private const val REQ_CALL = 103
         private const val GEOFENCE_METERS = 100f
+        private const val SELFIE_BUCKET = "attendance-selfies"
     }
+
+    // ---------------------------------------------------------
+    // APP START
+    // ---------------------------------------------------------
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         if (supabaseUrl.isBlank() || supabaseKey.isBlank()) {
-            showMessageScreen(
+            showMessage(
                 "Configuration missing",
-                "SUPABASE_URL aur SUPABASE_ANON_KEY GitHub Actions environment variables mein set karein."
+                "SUPABASE_URL aur SUPABASE_ANON_KEY configure karein."
             )
             return
         }
@@ -81,33 +93,26 @@ class MainActivity : Activity(), LocationListener {
         showLoginScreen()
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        executor.shutdown()
+    }
+
     // ---------------------------------------------------------
-    // UI HELPERS
+    // BASIC UI
     // ---------------------------------------------------------
 
-    private fun makeRoot() {
-        root = LinearLayout(this).apply {
+    private fun createRoot() {
+        val scroll = ScrollView(this)
+
+        content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 18, 20, 18)
+            setPadding(20, 18, 20, 24)
             setBackgroundColor(0xFFF4F6FA.toInt())
         }
 
-        val scroll = ScrollView(this)
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 24)
-        }
-
         scroll.addView(content)
-        root.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
-        setContentView(root)
+        setContentView(scroll)
     }
 
     private fun addText(
@@ -120,9 +125,13 @@ class MainActivity : Activity(), LocationListener {
             text = value
             textSize = size
             setTextColor(0xFF172033.toInt())
-            if (bold) setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, 8, 0, 8)
+
+            if (bold) {
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
         }
+
         parent.addView(view)
         return view
     }
@@ -137,15 +146,17 @@ class MainActivity : Activity(), LocationListener {
             isAllCaps = false
             setOnClickListener { action() }
         }
+
         parent.addView(
             button,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = 8
+                bottomMargin = 7
             }
         )
+
         return button
     }
 
@@ -157,36 +168,55 @@ class MainActivity : Activity(), LocationListener {
         val input = EditText(this).apply {
             hint = hintText
             textSize = 15f
+
             if (password) {
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                inputType =
+                    android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
         }
+
         parent.addView(input)
         return input
     }
 
-    private fun showMessageScreen(title: String, message: String) {
-        makeRoot()
-        addText(content, title, 23f, true)
+    private fun showMessage(title: String, message: String) {
+        createRoot()
+        addText(content, title, 24f, true)
         addText(content, message)
     }
 
-    private fun showLoading(message: String) {
+    private fun setStatus(message: String) {
         runOnUiThread {
-            statusText.text = message
+            if (::statusText.isInitialized) {
+                statusText.text = message
+            }
         }
     }
 
+    private fun divider(parent: LinearLayout) {
+        val line = View(this).apply {
+            setBackgroundColor(0xFFD8DEE9.toInt())
+        }
+
+        parent.addView(
+            line,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1
+            )
+        )
+    }
+
     // ---------------------------------------------------------
-    // LOGIN
+    // SUPABASE LOGIN
     // ---------------------------------------------------------
 
     private fun showLoginScreen() {
-        makeRoot()
+        createRoot()
 
         addText(content, "PRIME MONEY LOAN", 25f, true)
-        addText(content, "Employee Login", 18f, true)
+        addText(content, "Employee Login", 19f, true)
 
         val emailInput = addInput(content, "Registered email")
         val passwordInput = addInput(content, "Password", true)
@@ -206,40 +236,43 @@ class MainActivity : Activity(), LocationListener {
 
             executor.execute {
                 try {
-                    val authBody = JSONObject().apply {
+                    val body = JSONObject().apply {
                         put("email", email)
                         put("password", password)
                     }
 
-                    val authResult = apiRequest(
-                        "/auth/v1/token?grant_type=password",
-                        "POST",
-                        authBody
+                    val response = JSONObject(
+                        apiRequest(
+                            "/auth/v1/token?grant_type=password",
+                            "POST",
+                            body
+                        )
                     )
 
-                    val token = authResult.optString("access_token")
-                    val userId = authResult.optJSONObject("user")
+                    val token = response.optString("access_token")
+                    val userId = response.optJSONObject("user")
                         ?.optString("id").orEmpty()
 
                     if (token.isBlank() || userId.isBlank()) {
-                        throw Exception("Login failed. Please check your credentials.")
+                        throw Exception("Invalid login response.")
                     }
 
-                    val profileArray = apiGetArray(
+                    val profiles = apiGetArray(
                         "/rest/v1/profiles?select=id,full_name,role,active&id=eq.$userId",
                         token
                     )
 
-                    if (profileArray.length() == 0) {
+                    if (profiles.length() == 0) {
                         throw Exception("Employee profile not found.")
                     }
 
-                    val profile = profileArray.getJSONObject(0)
+                    val profile = profiles.getJSONObject(0)
+
                     val role = profile.optString("role").lowercase()
                     val active = profile.optBoolean("active", false)
 
                     if (role != "employee" || !active) {
-                        throw Exception("Only active employee accounts can login.")
+                        throw Exception("Only active employees can login.")
                     }
 
                     accessToken = token
@@ -247,39 +280,38 @@ class MainActivity : Activity(), LocationListener {
                     employeeName = profile.optString("full_name", "Employee")
 
                     runOnUiThread {
-                        showHomeScreen()
+                        showMainScreen()
                         loadAttendance()
+                        loadWorkingLocation()
                     }
+
                 } catch (e: Exception) {
-                    runOnUiThread {
-                        statusText.text = e.message ?: "Login failed."
-                    }
+                    setStatus(e.message ?: "Login failed.")
                 }
             }
         }
     }
 
     // ---------------------------------------------------------
-    // MAIN NAVIGATION
+    // MAIN SCREEN AND NAVIGATION
     // ---------------------------------------------------------
 
-    private fun showHomeScreen() {
-        makeRoot()
+    private fun showMainScreen() {
+        createRoot()
 
         addText(content, "PRIME MONEY LOAN", 23f, true)
         addText(content, "Welcome, $employeeName", 17f, true)
 
         statusText = addText(content, "")
 
-        val nav = LinearLayout(this).apply {
+        val navigation = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
         }
 
         val homeButton = Button(this).apply {
             text = "HOME"
             isAllCaps = false
-            setOnClickListener { showHomeContent() }
+            setOnClickListener { showHomeScreen() }
         }
 
         val dialerButton = Button(this).apply {
@@ -288,240 +320,249 @@ class MainActivity : Activity(), LocationListener {
             setOnClickListener { showDialerScreen() }
         }
 
-        nav.addView(homeButton, LinearLayout.LayoutParams(0, -2, 1f))
-        nav.addView(dialerButton, LinearLayout.LayoutParams(0, -2, 1f))
-        content.addView(nav)
+        navigation.addView(
+            homeButton,
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+
+        navigation.addView(
+            dialerButton,
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+
+        content.addView(navigation)
+
+        divider(content)
+
+        pageContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        content.addView(pageContainer)
 
         addButton(content, "LOGOUT") {
             accessToken = ""
             employeeId = ""
             employeeName = ""
+            selfieBitmap = null
             showLoginScreen()
         }
 
-        addViewDivider(content)
-        showHomeContent()
+        showHomeScreen()
     }
 
-    private fun addViewDivider(parent: LinearLayout) {
-        val divider = View(this).apply {
-            setBackgroundColor(0xFFD8DEE9.toInt())
-        }
-        parent.addView(
-            divider,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                1
-            )
+    // ---------------------------------------------------------
+    // HOME SCREEN
+    // ---------------------------------------------------------
+
+    private fun showHomeScreen() {
+        pageContainer.removeAllViews()
+
+        addText(pageContainer, "HOME", 22f, true)
+        addText(pageContainer, "ATTENDANCE", 18f, true)
+
+        attendanceText = addText(
+            pageContainer,
+            "Loading attendance..."
         )
-    }
 
-    // ---------------------------------------------------------
-    // HOME / ATTENDANCE
-    // ---------------------------------------------------------
+        divider(pageContainer)
 
-    private fun showHomeContent() {
-        content.removeViews(4, content.childCount - 4)
+        addText(pageContainer, "WORKING LOCATION", 18f, true)
 
-        addText(content, "HOME", 21f, true)
-        addText(content, "Attendance", 18f, true)
+        locationText = addText(
+            pageContainer,
+            "Checking registered location..."
+        )
 
-        attendanceText = addText(content, "Loading attendance...")
-        locationText = addText(content, "Working location: Not registered")
-
-        addButton(content, "REGISTER WORK LOCATION") {
-            requestLocationForRegistration()
+        addButton(pageContainer, "REGISTER WORK LOCATION") {
+            registerWorkingLocation()
         }
 
-        addButton(content, "REFRESH CURRENT LOCATION") {
-            requestCurrentLocation()
+        addButton(pageContainer, "REFRESH LOCATION STATUS") {
+            loadWorkingLocation()
         }
 
-        addText(content, "Live selfie verification", 17f, true)
-        addButton(content, "OPEN CAMERA — TAKE LIVE SELFIE") {
+        addButton(pageContainer, "CHECK CURRENT GPS LOCATION") {
+            checkCurrentLocation()
+        }
+
+        divider(pageContainer)
+
+        addText(pageContainer, "LIVE SELFIE VERIFICATION", 18f, true)
+
+        selfieText = addText(
+            pageContainer,
+            "Selfie not captured."
+        )
+
+        addButton(pageContainer, "OPEN CAMERA — TAKE LIVE SELFIE") {
             openCamera()
         }
 
-        addButton(content, "PUNCH IN") {
+        divider(pageContainer)
+
+        addButton(pageContainer, "PUNCH IN") {
             punchAttendance(true)
         }
 
-        addButton(content, "PUNCH OUT") {
+        addButton(pageContainer, "PUNCH OUT") {
             punchAttendance(false)
         }
 
         addText(
-            content,
-            "Location rule: registered location se 100 meters ke andar hona zaroori hai."
+            pageContainer,
+            "Attendance requires Admin-approved work location, GPS within 100 meters and a fresh camera selfie."
         )
-        addText(
-            content,
-            "Note: Location abhi is device par save hoti hai. Admin approval aur secure server-side location lock Supabase update ke baad enable hoga."
-        )
+
+        updateAttendanceDisplay()
     }
 
-    private fun loadAttendance() {
+    // ---------------------------------------------------------
+    // WORKING LOCATION
+    // ---------------------------------------------------------
+
+    private fun loadWorkingLocation() {
+        if (employeeId.isBlank()) return
+
         executor.execute {
             try {
-                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-
                 val rows = apiGetArray(
-                    "/rest/v1/attendance?select=id,work_date,check_in,check_out" +
-                        "&employee_id=eq.$employeeId&work_date=eq.$today",
+                    "/rest/v1/employee_work_locations" +
+                        "?select=id,latitude,longitude,accuracy_meters,approval_status,is_locked" +
+                        "&employee_id=eq.$employeeId",
                     accessToken
                 )
 
-                if (rows.length() > 0) {
-                    val row = rows.getJSONObject(0)
-                    attendanceId = row.optString("id")
-                    checkInTime = row.optString("check_in")
-                    checkOutTime = row.optString("check_out")
-                } else {
-                    attendanceId = ""
-                    checkInTime = ""
-                    checkOutTime = ""
-                }
-
-                runOnUiThread { updateAttendanceDisplay() }
-            } catch (e: Exception) {
                 runOnUiThread {
-                    attendanceText.text = "Attendance load error: ${e.message}"
+                    if (!::locationText.isInitialized) return@runOnUiThread
+
+                    if (rows.length() == 0) {
+                        locationText.text =
+                            "No working location registered. Register your location first."
+                        return@runOnUiThread
+                    }
+
+                    val row = rows.getJSONObject(0)
+                    val approval = row.optString("approval_status")
+                    val locked = row.optBoolean("is_locked")
+
+                    locationText.text = buildString {
+                        append("Approval: $approval")
+                        append("\nLocation lock: ")
+                        append(if (locked) "Locked" else "Not locked")
+                        append("\nLatitude: ${row.optDouble("latitude")}")
+                        append("\nLongitude: ${row.optDouble("longitude")}")
+                    }
+
+                    when (approval) {
+                        "pending" -> setStatus("Working location is waiting for Admin approval.")
+                        "rejected" -> setStatus("Working location was rejected. Contact Admin.")
+                        "approved" -> {
+                            if (locked) {
+                                setStatus("Working location approved and locked.")
+                            } else {
+                                setStatus("Location approval needs Admin lock.")
+                            }
+                        }
+                    }
+                }
+
+            } catch (e: Exception) {
+                setStatus("Location load error: ${e.message}")
+            }
+        }
+    }
+
+    private fun registerWorkingLocation() {
+        if (!hasLocationPermission()) {
+            requestLocationPermission()
+            return
+        }
+
+        setStatus("Getting GPS location...")
+
+        getFreshLocation { location ->
+            if (location == null) {
+                setStatus("GPS location not available. Turn on GPS and try again.")
+                return@getFreshLocation
+            }
+
+            executor.execute {
+                try {
+                    val existing = apiGetArray(
+                        "/rest/v1/employee_work_locations" +
+                            "?select=id,approval_status&employee_id=eq.$employeeId",
+                        accessToken
+                    )
+
+                    if (existing.length() > 0) {
+                        val old = existing.getJSONObject(0)
+                        throw Exception(
+                            "Location already registered. Current status: " +
+                                old.optString("approval_status") +
+                                ". Contact Admin for reset."
+                        )
+                    }
+
+                    val body = JSONObject().apply {
+                        put("employee_id", employeeId)
+                        put("latitude", location.latitude)
+                        put("longitude", location.longitude)
+                        put("accuracy_meters", location.accuracy.toDouble())
+                        put("approval_status", "pending")
+                        put("is_locked", false)
+                    }
+
+                    apiRequest(
+                        "/rest/v1/employee_work_locations",
+                        "POST",
+                        body
+                    )
+
+                    runOnUiThread {
+                        setStatus("Location registered. Waiting for Admin approval.")
+                        loadWorkingLocation()
+                    }
+
+                } catch (e: Exception) {
+                    setStatus("Location registration error: ${e.message}")
                 }
             }
         }
     }
 
-    private fun updateAttendanceDisplay() {
-        val registered = prefs.contains(locationKey("lat"))
-        val locationStatus = if (registered) "Registered on this device" else "Not registered"
-
-        locationText.text = "Working location: $locationStatus"
-
-        attendanceText.text = buildString {
-            append("Date: ")
-            append(SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date()))
-            append("\nPunch In: ")
-            append(if (checkInTime.isBlank() || checkInTime == "null") "--" else checkInTime)
-            append("\nPunch Out: ")
-            append(if (checkOutTime.isBlank() || checkOutTime == "null") "--" else checkOutTime)
-            append("\nStatus: ")
-            append(
-                when {
-                    checkOutTime.isNotBlank() && checkOutTime != "null" -> "Attendance Completed"
-                    checkInTime.isNotBlank() && checkInTime != "null" -> "Checked In"
-                    else -> "Not Checked In"
-                }
-            )
-        }
-    }
-
-    private fun locationKey(name: String): String = "${employeeId}_work_$name"
-
-    private fun requestLocationForRegistration() {
-        if (!hasLocationPermission()) {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ),
-                REQ_LOCATION
-            )
-            return
-        }
-
-        getFreshLocation { location ->
-            if (location == null) {
-                statusText.text = "GPS location nahi mil paayi. Location/GPS ON karein."
-                return@getFreshLocation
-            }
-
-            prefs.edit()
-                .putString(locationKey("lat"), location.latitude.toString())
-                .putString(locationKey("lon"), location.longitude.toString())
-                .apply()
-
-            currentLocation = location
-
-            locationText.text =
-                "Working location registered on this device.\n" +
-                "Latitude: ${location.latitude}\nLongitude: ${location.longitude}"
-
-            statusText.text =
-                "Location saved. Admin approval integration Supabase update ke baad enable hogi."
-        }
-    }
-
-    private fun requestCurrentLocation() {
-        if (!hasLocationPermission()) {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ),
-                REQ_LOCATION
-            )
-            return
-        }
-
-        getFreshLocation { location ->
-            if (location == null) {
-                statusText.text = "Current location unavailable."
-                return@getFreshLocation
-            }
-
-            currentLocation = location
-            val distance = distanceFromRegisteredLocation(location)
-
-            locationText.text = if (distance == null) {
-                "Working location is not registered."
-            } else {
-                "Current GPS location received.\nDistance from work location: ${distance.toInt()} meters."
-            }
-
-            statusText.text = if (distance != null && distance <= GEOFENCE_METERS) {
-                "You are inside the 100-meter work location area."
-            } else {
-                "You are outside the allowed 100-meter area."
-            }
-        }
-    }
+    // ---------------------------------------------------------
+    // GPS
+    // ---------------------------------------------------------
 
     private fun hasLocationPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            this,
+        return checkSelfPermission(
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(
-                this,
+            checkSelfPermission(
                 Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun requestLocationPermission() {
+        requestPermissions(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ),
+            REQ_LOCATION
+        )
+    }
+
     private fun getFreshLocation(callback: (Location?) -> Unit) {
+        if (!hasLocationPermission()) {
+            callback(null)
+            return
+        }
+
         try {
             val manager = getSystemService(LOCATION_SERVICE) as LocationManager
-
-            val listener = object : LocationListener {
-                override fun onLocationChanged(location: Location) {
-                    try {
-                        manager.removeUpdates(this)
-                    } catch (_: Exception) {
-                    }
-
-                    currentLocation = location
-                    callback(location)
-                }
-
-                @Deprecated("Deprecated by Android")
-                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-
-                override fun onProviderEnabled(provider: String) {}
-                override fun onProviderDisabled(provider: String) {
-                    callback(null)
-                }
-            }
 
             val provider = when {
                 manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
@@ -538,14 +579,45 @@ class MainActivity : Activity(), LocationListener {
                 return
             }
 
-            val last = manager.getLastKnownLocation(provider)
-            if (last != null && System.currentTimeMillis() - last.time < 30_000) {
-                currentLocation = last
-                callback(last)
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    currentLocation = location
+                    callback(location)
+
+                    try {
+                        manager.removeUpdates(this)
+                    } catch (_: Exception) {
+                    }
+                }
+
+                @Deprecated("Deprecated")
+                override fun onStatusChanged(
+                    provider: String?,
+                    status: Int,
+                    extras: Bundle?
+                ) {
+                }
+
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+
+            val lastLocation = manager.getLastKnownLocation(provider)
+
+            if (
+                lastLocation != null &&
+                System.currentTimeMillis() - lastLocation.time < 15000
+            ) {
+                currentLocation = lastLocation
+                callback(lastLocation)
                 return
             }
 
-            manager.requestLocationUpdates(provider, 0L, 0f, listener)
+            manager.requestSingleUpdate(
+                provider,
+                listener,
+                Looper.getMainLooper()
+            )
 
         } catch (e: SecurityException) {
             callback(null)
@@ -554,137 +626,418 @@ class MainActivity : Activity(), LocationListener {
         }
     }
 
-    private fun distanceFromRegisteredLocation(location: Location): Float? {
-        val lat = prefs.getString(locationKey("lat"), null)?.toDoubleOrNull()
-            ?: return null
-        val lon = prefs.getString(locationKey("lon"), null)?.toDoubleOrNull()
-            ?: return null
-
-        val registered = Location("registered").apply {
-            latitude = lat
-            longitude = lon
+    private fun checkCurrentLocation() {
+        if (!hasLocationPermission()) {
+            requestLocationPermission()
+            return
         }
 
-        return location.distanceTo(registered)
+        setStatus("Checking current GPS...")
+
+        getFreshLocation { location ->
+            if (location == null) {
+                setStatus("GPS location unavailable.")
+                return@getFreshLocation
+            }
+
+            executor.execute {
+                try {
+                    val rows = apiGetArray(
+                        "/rest/v1/employee_work_locations" +
+                            "?select=latitude,longitude,approval_status,is_locked" +
+                            "&employee_id=eq.$employeeId",
+                        accessToken
+                    )
+
+                    if (rows.length() == 0) {
+                        throw Exception("Register work location first.")
+                    }
+
+                    val row = rows.getJSONObject(0)
+
+                    if (
+                        row.optString("approval_status") != "approved" ||
+                        !row.optBoolean("is_locked")
+                    ) {
+                        throw Exception("Work location is not approved and locked.")
+                    }
+
+                    val distance = distanceMeters(
+                        location.latitude,
+                        location.longitude,
+                        row.getDouble("latitude"),
+                        row.getDouble("longitude")
+                    )
+
+                    runOnUiThread {
+                        setStatus(
+                            "GPS accuracy: ${location.accuracy.toInt()} m\n" +
+                                "Distance from work location: ${distance.toInt()} m\n" +
+                                if (distance <= GEOFENCE_METERS) {
+                                    "Inside 100-meter geofence."
+                                } else {
+                                    "Outside 100-meter geofence."
+                                }
+                        )
+                    }
+
+                } catch (e: Exception) {
+                    setStatus(e.message ?: "GPS verification failed.")
+                }
+            }
+        }
+    }
+
+    private fun distanceMeters(
+        lat1: Double,
+        lon1: Double,
+        lat2: Double,
+        lon2: Double
+    ): Double {
+        val results = FloatArray(1)
+
+        Location.distanceBetween(
+            lat1,
+            lon1,
+            lat2,
+            lon2,
+            results
+        )
+
+        return results[0].toDouble()
     }
 
     // ---------------------------------------------------------
-    // CAMERA SELFIE — CAMERA ONLY, NO GALLERY PICKER
+    // CAMERA SELFIE
     // ---------------------------------------------------------
 
     private fun openCamera() {
         try {
             val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+
             if (intent.resolveActivity(packageManager) == null) {
-                statusText.text = "Camera app not available."
+                setStatus("Camera app not available.")
                 return
             }
+
             startActivityForResult(intent, REQ_CAMERA)
+
         } catch (e: Exception) {
-            statusText.text = "Camera open nahi ho paaya: ${e.message}"
+            setStatus("Camera error: ${e.message}")
+        }
+    }
+
+    private fun captureCameraResult(data: Intent?) {
+        val bitmap = data?.extras?.get("data") as? Bitmap
+
+        if (bitmap == null) {
+            selfieBitmap = null
+            selfieText.text = "Selfie capture failed."
+            setStatus("Please take selfie again.")
+            return
+        }
+
+        selfieBitmap = bitmap
+
+        if (::selfieText.isInitialized) {
+            selfieText.text = "Live camera selfie captured."
+        }
+
+        setStatus("Selfie captured. It will be uploaded during attendance punch.")
+    }
+
+    private fun uploadSelfie(
+        bitmap: Bitmap,
+        punchType: String
+    ): String {
+        val date = SimpleDateFormat(
+            "yyyy-MM-dd",
+            Locale.US
+        ).format(Date())
+
+        val timestamp = System.currentTimeMillis()
+
+        val path =
+            "$employeeId/$date/${punchType}_$timestamp.jpg"
+
+        val output = java.io.ByteArrayOutputStream()
+
+        bitmap.compress(
+            Bitmap.CompressFormat.JPEG,
+            90,
+            output
+        )
+
+        val bytes = output.toByteArray()
+
+        val encodedPath = path.split("/")
+            .joinToString("/") { encode(it) }
+
+        val connection = URL(
+            "$supabaseUrl/storage/v1/object/$SELFIE_BUCKET/$encodedPath"
+        ).openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 30000
+            connection.readTimeout = 30000
+            connection.doOutput = true
+
+            connection.setRequestProperty("apikey", supabaseKey)
+            connection.setRequestProperty(
+                "Authorization",
+                "Bearer $accessToken"
+            )
+            connection.setRequestProperty("Content-Type", "image/jpeg")
+            connection.setRequestProperty("x-upsert", "false")
+
+            connection.outputStream.use {
+                it.write(bytes)
+            }
+
+            val code = connection.responseCode
+
+            if (code !in 200..299) {
+                val error = connection.errorStream
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+
+                throw Exception("Selfie upload failed ($code): $error")
+            }
+
+            return path
+
+        } finally {
+            connection.disconnect()
         }
     }
 
     // ---------------------------------------------------------
-    // ATTENDANCE PUNCH
+    // ATTENDANCE
     // ---------------------------------------------------------
 
-    private fun punchAttendance(isPunchIn: Boolean) {
-        if (prefs.getString(locationKey("lat"), null).isNullOrBlank()) {
-            statusText.text = "Pehle work location register karein."
-            return
-        }
+    private fun loadAttendance() {
+        if (employeeId.isBlank()) return
 
+        executor.execute {
+            try {
+                val today = SimpleDateFormat(
+                    "yyyy-MM-dd",
+                    Locale.US
+                ).format(Date())
+
+                val rows = apiGetArray(
+                    "/rest/v1/attendance" +
+                        "?select=id,work_date,check_in,check_out" +
+                        "&employee_id=eq.$employeeId" +
+                        "&work_date=eq.$today",
+                    accessToken
+                )
+
+                if (rows.length() > 0) {
+                    val row = rows.getJSONObject(0)
+
+                    attendanceId = row.optString("id")
+                    checkInTime = row.optString("check_in")
+                    checkOutTime = row.optString("check_out")
+                } else {
+                    attendanceId = ""
+                    checkInTime = ""
+                    checkOutTime = ""
+                }
+
+                runOnUiThread {
+                    updateAttendanceDisplay()
+                }
+
+            } catch (e: Exception) {
+                setStatus("Attendance load error: ${e.message}")
+            }
+        }
+    }
+
+    private fun updateAttendanceDisplay() {
+        if (!::attendanceText.isInitialized) return
+
+        val completed = checkOutTime.isNotBlank() &&
+            checkOutTime != "null"
+
+        val checkedIn = checkInTime.isNotBlank() &&
+            checkInTime != "null"
+
+        attendanceText.text = buildString {
+            append("Today's Attendance")
+            append("\nPunch In: ")
+            append(if (checkedIn) checkInTime else "--")
+            append("\nPunch Out: ")
+            append(if (completed) checkOutTime else "--")
+            append("\nStatus: ")
+            append(
+                when {
+                    completed -> "Attendance Completed"
+                    checkedIn -> "Checked In"
+                    else -> "Not Checked In"
+                }
+            )
+        }
+    }
+
+    private fun punchAttendance(isPunchIn: Boolean) {
         if (selfieBitmap == null) {
-            statusText.text = "Punch se pehle camera se live selfie lein."
+            setStatus("Punch se pehle fresh live selfie capture karein.")
             return
         }
 
         if (!hasLocationPermission()) {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ),
-                REQ_LOCATION
-            )
+            requestLocationPermission()
             return
         }
 
-        statusText.text = "Checking GPS location..."
+        if (isPunchIn && checkInTime.isNotBlank() && checkInTime != "null") {
+            setStatus("Punch In already completed.")
+            return
+        }
+
+        if (!isPunchIn && (checkInTime.isBlank() || checkInTime == "null")) {
+            setStatus("Pehle Punch In karein.")
+            return
+        }
+
+        if (!isPunchIn && checkOutTime.isNotBlank() && checkOutTime != "null") {
+            setStatus("Punch Out already completed.")
+            return
+        }
+
+        setStatus("Checking Admin approval and GPS...")
 
         getFreshLocation { location ->
             if (location == null) {
-                statusText.text = "GPS verification failed. Punch not saved."
+                setStatus("GPS verification failed. Punch not saved.")
                 return@getFreshLocation
             }
 
-            val distance = distanceFromRegisteredLocation(location)
-            if (distance == null || distance > GEOFENCE_METERS) {
-                statusText.text = "Punch rejected. You must be within 100 meters of registered location."
+            val bitmap = selfieBitmap ?: run {
+                setStatus("Please capture selfie again.")
                 return@getFreshLocation
             }
 
-            saveAttendancePunch(isPunchIn, location)
-        }
-    }
-
-    private fun saveAttendancePunch(isPunchIn: Boolean) {
-        executor.execute {
-            try {
-                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                val now = SimpleDateFormat(
-                    "yyyy-MM-dd'T'HH:mm:ssXXX",
-                    Locale.US
-                ).format(Date())
-
-                if (isPunchIn) {
-                    if (checkInTime.isNotBlank() && checkInTime != "null") {
-                        throw Exception("Punch In already completed today.")
-                    }
-
-                    val body = JSONObject().apply {
-                        put("employee_id", employeeId)
-                        put("work_date", today)
-                        put("check_in", now)
-                    }
-
-                    apiRequest(
-                        "/rest/v1/attendance",
-                        "POST",
-                        body,
+            executor.execute {
+                try {
+                    val locationRows = apiGetArray(
+                        "/rest/v1/employee_work_locations" +
+                            "?select=latitude,longitude,approval_status,is_locked" +
+                            "&employee_id=eq.$employeeId",
                         accessToken
                     )
-                } else {
-                    if (attendanceId.isBlank() || checkInTime.isBlank() || checkInTime == "null") {
-                        throw Exception("Pehle Punch In karein.")
+
+                    if (locationRows.length() == 0) {
+                        throw Exception("Working location not registered.")
                     }
 
-                    if (checkOutTime.isNotBlank() && checkOutTime != "null") {
-                        throw Exception("Punch Out already completed.")
+                    val workLocation = locationRows.getJSONObject(0)
+
+                    if (
+                        workLocation.optString("approval_status") != "approved" ||
+                        !workLocation.optBoolean("is_locked")
+                    ) {
+                        throw Exception("Admin has not approved your working location.")
                     }
 
-                    apiRequest(
-                        "/rest/v1/attendance?id=eq.$attendanceId",
-                        "PATCH",
-                        JSONObject().put("check_out", now),
-                        accessToken
+                    val distance = distanceMeters(
+                        location.latitude,
+                        location.longitude,
+                        workLocation.getDouble("latitude"),
+                        workLocation.getDouble("longitude")
                     )
-                }
 
-                runOnUiThread {
-                    selfieBitmap = null
-                    statusText.text = if (isPunchIn) {
-                        "Punch In saved successfully."
+                    if (distance > GEOFENCE_METERS) {
+                        throw Exception(
+                            "Punch rejected. You are ${distance.toInt()} meters away. Limit is 100 meters."
+                        )
+                    }
+
+                    if (location.accuracy > 100f) {
+                        throw Exception(
+                            "GPS accuracy is too low (${location.accuracy.toInt()} meters). Try again outdoors."
+                        )
+                    }
+
+                    setStatus("Uploading selfie...")
+
+                    val punchType = if (isPunchIn) "punch_in" else "punch_out"
+                    val selfiePath = uploadSelfie(bitmap, punchType)
+
+                    val now = SimpleDateFormat(
+                        "yyyy-MM-dd'T'HH:mm:ssXXX",
+                        Locale.US
+                    ).format(Date())
+
+                    if (isPunchIn) {
+                        val body = JSONObject().apply {
+                            put("employee_id", employeeId)
+                            put(
+                                "work_date",
+                                SimpleDateFormat(
+                                    "yyyy-MM-dd",
+                                    Locale.US
+                                ).format(Date())
+                            )
+                            put("check_in", now)
+                            put("check_in_latitude", location.latitude)
+                            put("check_in_longitude", location.longitude)
+                            put("check_in_accuracy_meters", location.accuracy.toDouble())
+                            put("check_in_location_verified", true)
+                            put("check_in_selfie_path", selfiePath)
+                        }
+
+                        apiRequest(
+                            "/rest/v1/attendance",
+                            "POST",
+                            body
+                        )
+
                     } else {
-                        "Punch Out saved successfully."
+                        if (attendanceId.isBlank()) {
+                            throw Exception("Attendance record not found. Refresh attendance.")
+                        }
+
+                        val body = JSONObject().apply {
+                            put("check_out", now)
+                            put("check_out_latitude", location.latitude)
+                            put("check_out_longitude", location.longitude)
+                            put("check_out_accuracy_meters", location.accuracy.toDouble())
+                            put("check_out_location_verified", true)
+                            put("check_out_selfie_path", selfiePath)
+                        }
+
+                        apiRequest(
+                            "/rest/v1/attendance?id=eq.$attendanceId",
+                            "PATCH",
+                            body
+                        )
                     }
-                    loadAttendance()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    statusText.text = "Attendance error: ${e.message}"
+
+                    runOnUiThread {
+                        selfieBitmap = null
+
+                        if (::selfieText.isInitialized) {
+                            selfieText.text = "Selfie not captured."
+                        }
+
+                        setStatus(
+                            if (isPunchIn) {
+                                "Punch In saved successfully."
+                            } else {
+                                "Punch Out saved successfully."
+                            }
+                        )
+
+                        loadAttendance()
+                    }
+
+                } catch (e: Exception) {
+                    setStatus("Attendance error: ${e.message}")
                 }
             }
         }
@@ -695,25 +1048,35 @@ class MainActivity : Activity(), LocationListener {
     // ---------------------------------------------------------
 
     private fun showDialerScreen() {
-        content.removeViews(4, content.childCount - 4)
+        pageContainer.removeAllViews()
 
-        addText(content, "AUTO DIALER", 21f, true)
-        leadText = addText(content, "Load assigned leads to start.")
+        addText(pageContainer, "AUTO DIALER", 22f, true)
 
-        addButton(content, "LOAD MY ASSIGNED LEADS") {
+        leadText = addText(
+            pageContainer,
+            "Load assigned leads to start."
+        )
+
+        addButton(pageContainer, "LOAD MY ASSIGNED LEADS") {
             loadAssignedLeads()
         }
 
-        addText(content, "SIM Selection", 17f, true)
+        divider(pageContainer)
+
+        addText(pageContainer, "SIM SELECTION", 18f, true)
+
         simSpinner = Spinner(this)
-        content.addView(simSpinner)
+        pageContainer.addView(simSpinner)
+
         loadSimOptions()
 
-        addButton(content, "CALL CUSTOMER") {
+        addButton(pageContainer, "CALL CUSTOMER") {
             makeCustomerCall()
         }
 
-        addText(content, "Call Disposition", 17f, true)
+        divider(pageContainer)
+
+        addText(pageContainer, "CALL DISPOSITION", 18f, true)
 
         val dispositions = arrayOf(
             "Interested",
@@ -728,32 +1091,39 @@ class MainActivity : Activity(), LocationListener {
         )
 
         dispositionSpinner = Spinner(this)
+
         dispositionSpinner.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
             dispositions
         )
-        content.addView(dispositionSpinner)
 
-        remarksInput = addInput(content, "Call remarks / follow-up details")
+        pageContainer.addView(dispositionSpinner)
 
-        addButton(content, "SAVE CALL DISPOSITION") {
+        remarksInput = addInput(
+            pageContainer,
+            "Call remarks / follow-up details"
+        )
+
+        addButton(pageContainer, "SAVE CALL DISPOSITION") {
             saveCallDisposition()
         }
 
-        addButton(content, "NEXT LEAD") {
+        addButton(pageContainer, "NEXT LEAD") {
             loadAssignedLeads()
         }
     }
 
     private fun loadAssignedLeads() {
-        statusText.text = "Loading assigned leads..."
+        setStatus("Loading assigned leads...")
 
         executor.execute {
             try {
                 val assignments = apiGetArray(
-                    "/rest/v1/lead_assignments?select=lead_id" +
-                        "&employee_id=eq.$employeeId&is_active=eq.true",
+                    "/rest/v1/lead_assignments" +
+                        "?select=lead_id" +
+                        "&employee_id=eq.$employeeId" +
+                        "&is_active=eq.true",
                     accessToken
                 )
 
@@ -761,26 +1131,34 @@ class MainActivity : Activity(), LocationListener {
                     throw Exception("No active leads assigned.")
                 }
 
-                val leadIds = mutableListOf<String>()
+                val ids = mutableListOf<String>()
+
                 for (i in 0 until assignments.length()) {
-                    val id = assignments.getJSONObject(i).optString("lead_id")
-                    if (id.isNotBlank()) leadIds.add(id)
+                    val id = assignments.getJSONObject(i)
+                        .optString("lead_id")
+
+                    if (id.isNotBlank()) ids.add(id)
                 }
 
-                if (leadIds.isEmpty()) throw Exception("No lead IDs found.")
+                if (ids.isEmpty()) {
+                    throw Exception("No assigned lead IDs found.")
+                }
 
-                val idsFilter = leadIds.joinToString(",")
+                val idFilter = ids.joinToString(",") { encode(it) }
+
                 val leads = apiGetArray(
-                    "/rest/v1/leads?select=id,customer_name,mobile,city,loan_type,loan_amount,status" +
-                        "&id=in.(${encode(idsFilter)})",
+                    "/rest/v1/leads" +
+                        "?select=id,customer_name,mobile,city,loan_type,loan_amount,status" +
+                        "&id=in.($idFilter)",
                     accessToken
                 )
 
                 if (leads.length() == 0) {
-                    throw Exception("Assigned leads could not be loaded.")
+                    throw Exception("No accessible leads found.")
                 }
 
                 val lead = leads.getJSONObject(0)
+
                 currentLeadId = lead.optString("id")
                 currentLeadMobile = lead.optString("mobile")
 
@@ -795,27 +1173,34 @@ class MainActivity : Activity(), LocationListener {
 
                 runOnUiThread {
                     leadText.text = display
-                    statusText.text = "Lead loaded."
+                    setStatus("Lead loaded.")
                 }
+
             } catch (e: Exception) {
-                runOnUiThread {
-                    statusText.text = "Lead error: ${e.message}"
-                }
+                setStatus("Lead error: ${e.message}")
             }
         }
     }
 
+    // ---------------------------------------------------------
+    // SIM SELECTION AND CALLING
+    // ---------------------------------------------------------
+
     private fun loadSimOptions() {
         try {
             val telecom = getSystemService(TELECOM_SERVICE) as TelecomManager
-            val accounts = telecom.callCapablePhoneAccounts
+
+            simAccounts = telecom.callCapablePhoneAccounts
 
             val labels = mutableListOf<String>()
             labels.add("Default SIM")
 
-            accounts.forEachIndexed { index, account ->
-                val label = telecom.getPhoneAccount(account)?.label?.toString()
+            simAccounts.forEachIndexed { index, account ->
+                val label = telecom.getPhoneAccount(account)
+                    ?.label
+                    ?.toString()
                     ?: "SIM ${index + 1}"
+
                 labels.add(label)
             }
 
@@ -826,65 +1211,86 @@ class MainActivity : Activity(), LocationListener {
             )
 
             simSpinner.onItemSelectedListener =
-                object : android.widget.AdapterView.OnItemSelectedListener {
-                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {
+                object : AdapterView.OnItemSelectedListener {
+
+                    override fun onNothingSelected(
+                        parent: AdapterView<*>?
+                    ) {
                         selectedSim = null
                     }
 
                     override fun onItemSelected(
-                        parent: android.widget.AdapterView<*>?,
+                        parent: AdapterView<*>?,
                         view: View?,
                         position: Int,
                         id: Long
                     ) {
-                        selectedSim = if (position == 0) null else accounts.getOrNull(position - 1)
+                        selectedSim = if (position == 0) {
+                            null
+                        } else {
+                            simAccounts.getOrNull(position - 1)
+                        }
                     }
                 }
 
         } catch (e: Exception) {
-            statusText.text = "SIM selection unavailable: ${e.message}"
+            setStatus("SIM selection unavailable: ${e.message}")
         }
     }
 
     private fun makeCustomerCall() {
         if (currentLeadMobile.isBlank()) {
-            statusText.text = "Pehle assigned lead load karein."
+            setStatus("Pehle assigned lead load karein.")
+            return
+        }
+
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.CALL_PHONE),
+                REQ_CALL
+            )
             return
         }
 
         try {
             val telecom = getSystemService(TELECOM_SERVICE) as TelecomManager
-            val uri = Uri.parse("tel:${currentLeadMobile.trim()}")
-
             val extras = Bundle()
-            if (selectedSim != null) {
+
+            selectedSim?.let {
                 extras.putParcelable(
                     TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE,
-                    selectedSim
+                    it
                 )
             }
 
-            telecom.placeCall(uri, extras)
-            statusText.text = "Calling $currentLeadMobile"
-        } catch (e: SecurityException) {
-            statusText.text = "Phone permission required."
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.CALL_PHONE),
-                REQ_CALL
+            telecom.placeCall(
+                Uri.parse("tel:${currentLeadMobile.trim()}"),
+                extras
             )
+
+            setStatus("Calling $currentLeadMobile")
+
         } catch (e: Exception) {
-            statusText.text = "Call failed: ${e.message}"
+            setStatus("Call error: ${e.message}")
         }
     }
 
+    // ---------------------------------------------------------
+    // CALL DISPOSITION
+    // ---------------------------------------------------------
+
     private fun saveCallDisposition() {
         if (currentLeadId.isBlank()) {
-            statusText.text = "Pehle lead load karein."
+            setStatus("Pehle lead load karein.")
             return
         }
 
-        val disposition = dispositionSpinner.selectedItem?.toString().orEmpty()
+        val disposition = dispositionSpinner.selectedItem
+            ?.toString()
+            .orEmpty()
+
         val remarks = remarksInput.text.toString().trim()
 
         executor.execute {
@@ -907,24 +1313,22 @@ class MainActivity : Activity(), LocationListener {
                 apiRequest(
                     "/rest/v1/call_logs",
                     "POST",
-                    body,
-                    accessToken
+                    body
                 )
 
                 runOnUiThread {
-                    statusText.text = "Call disposition saved."
                     remarksInput.setText("")
+                    setStatus("Call disposition saved.")
                 }
+
             } catch (e: Exception) {
-                runOnUiThread {
-                    statusText.text = "Call log error: ${e.message}"
-                }
+                setStatus("Call log error: ${e.message}")
             }
         }
     }
 
     // ---------------------------------------------------------
-    // SUPABASE REST
+    // SUPABASE HTTP REQUESTS
     // ---------------------------------------------------------
 
     private fun apiRequest(
@@ -932,81 +1336,84 @@ class MainActivity : Activity(), LocationListener {
         method: String,
         body: JSONObject? = null,
         token: String = accessToken
-    ): JSONObject {
-        val connection = (URL(supabaseUrl + path).openConnection() as HttpURLConnection)
+    ): String {
+        val connection = URL(
+            supabaseUrl + path
+        ).openConnection() as HttpURLConnection
 
         try {
             connection.requestMethod = method
-            connection.connectTimeout = 20000
-            connection.readTimeout = 20000
+            connection.connectTimeout = 25000
+            connection.readTimeout = 25000
+
             connection.setRequestProperty("apikey", supabaseKey)
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Prefer", "return=representation")
+
+            if (token.isNotBlank()) {
+                connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $token"
+                )
+            }
+
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json"
+            )
+
+            connection.setRequestProperty(
+                "Accept",
+                "application/json"
+            )
+
+            connection.setRequestProperty(
+                "Prefer",
+                "return=representation"
+            )
 
             if (body != null) {
                 connection.doOutput = true
+
                 connection.outputStream.use {
                     it.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
             }
 
             val code = connection.responseCode
+
             val stream = if (code in 200..299) {
                 connection.inputStream
             } else {
                 connection.errorStream
             }
 
-            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val response = stream
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                .orEmpty()
 
             if (code !in 200..299) {
                 throw Exception("Supabase HTTP $code: $response")
             }
 
-            return if (response.isBlank()) {
-                JSONObject()
-            } else {
-                try {
-                    JSONObject(response)
-                } catch (_: Exception) {
-                    JSONObject().put("response", response)
-                }
-            }
+            return response
+
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun apiGetArray(path: String, token: String): JSONArray {
-        val connection = (URL(supabaseUrl + path).openConnection() as HttpURLConnection)
+    private fun apiGetArray(
+        path: String,
+        token: String
+    ): JSONArray {
+        val response = apiRequest(
+            path,
+            "GET",
+            null,
+            token
+        )
 
-        try {
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 20000
-            connection.readTimeout = 20000
-            connection.setRequestProperty("apikey", supabaseKey)
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            connection.setRequestProperty("Accept", "application/json")
-
-            val code = connection.responseCode
-            val stream = if (code in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            }
-
-            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-
-            if (code !in 200..299) {
-                throw Exception("Supabase HTTP $code: $response")
-            }
-
-            return JSONArray(response)
-        } finally {
-            connection.disconnect()
-        }
+        return JSONArray(response)
     }
 
     private fun encode(value: String): String {
@@ -1014,24 +1421,28 @@ class MainActivity : Activity(), LocationListener {
     }
 
     // ---------------------------------------------------------
-    // ACTIVITY RESULTS / PERMISSIONS
+    // CAMERA RESULT AND PERMISSIONS
     // ---------------------------------------------------------
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    @Deprecated("Deprecated by Android")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
         super.onActivityResult(requestCode, resultCode, data)
 
         if (requestCode == REQ_CAMERA) {
             if (resultCode == Activity.RESULT_OK) {
-                val image = data?.extras?.get("data") as? Bitmap
-
-                if (image != null) {
-                    selfieBitmap = image
-                    statusText.text = "Live camera selfie captured. You can now punch."
-                } else {
-                    statusText.text = "Selfie capture failed. Please try again."
-                }
+                captureCameraResult(data)
             } else {
-                statusText.text = "Selfie capture cancelled."
+                selfieBitmap = null
+
+                if (::selfieText.isInitialized) {
+                    selfieText.text = "Selfie not captured."
+                }
+
+                setStatus("Camera cancelled.")
             }
         }
     }
@@ -1041,35 +1452,36 @@ class MainActivity : Activity(), LocationListener {
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
 
         when (requestCode) {
             REQ_LOCATION -> {
-                if (grantResults.isNotEmpty() &&
-                    grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+                if (
+                    grantResults.isNotEmpty() &&
+                    grantResults.any {
+                        it == PackageManager.PERMISSION_GRANTED
+                    }
                 ) {
-                    statusText.text = "Location permission granted. Tap the location button again."
+                    setStatus("Location permission granted. Tap the location button again.")
                 } else {
-                    statusText.text = "Location permission is required for attendance."
+                    setStatus("Location permission is required.")
                 }
             }
 
             REQ_CALL -> {
-                if (grantResults.isNotEmpty() &&
+                if (
+                    grantResults.isNotEmpty() &&
                     grantResults[0] == PackageManager.PERMISSION_GRANTED
                 ) {
-                    statusText.text = "Phone permission granted. Tap Call Customer again."
+                    setStatus("Phone permission granted. Tap Call Customer again.")
+                } else {
+                    setStatus("Phone permission denied.")
                 }
             }
         }
-    }
-
-    override fun onLocationChanged(location: Location) {
-        currentLocation = location
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        executor.shutdown()
     }
 }
