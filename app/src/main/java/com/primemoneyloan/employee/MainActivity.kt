@@ -1,8 +1,10 @@
 
 package com.primemoneyloan.employee
 
+import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
+import androidx.compose.material3.ExperimentalMaterial3Api
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,12 +15,36 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
-import android.provider.MediaStore
 import android.telecom.TelecomManager
-import android.view.View
-import android.widget.*
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -27,7 +53,40 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+@OptIn(ExperimentalMaterial3Api::class)
+class MainActivity : ComponentActivity() {
+
+private val Navy = Color(0xFF10233F)
+private val NavyLight = Color(0xFF193B60)
+private val Teal = Color(0xFF13A89E)
+private val ScreenBg = Color(0xFFF3F6FA)
+private val TextDark = Color(0xFF172B45)
+private val Muted = Color(0xFF748399)
+private val White = Color.White
+private val Orange = Color(0xFFF59E0B)
+private val Red = Color(0xFFDC4C4C)
+private val Green = Color(0xFF15966D)
+
+private enum class AppPage(val label: String) {
+    HOME("Home"),
+    LEADS("Leads"),
+    FOLLOWUPS("Follow-ups"),
+    DIALER("Dialer"),
+    PERFORMANCE("Performance"),
+    PROFILE("Profile")
+}
+
+private data class LeadItem(
+    val id: String,
+    val name: String,
+    val mobile: String,
+    val city: String,
+    val loanType: String,
+    val amount: String,
+    val status: String
+)
+
+class MainActivity : ComponentActivity() {
 
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -35,207 +94,1221 @@ class MainActivity : Activity() {
         getSharedPreferences("prime_money_loan", Context.MODE_PRIVATE)
     }
 
-    private val supabaseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
-    private val supabaseKey = BuildConfig.SUPABASE_ANON_KEY
-
-    private var accessToken = ""
-    private var employeeId = ""
-    private var employeeName = ""
-
-    private var currentLocation: Location? = null
-    private var selfieBitmap: Bitmap? = null
-
-    private var attendanceId = ""
-    private var checkInTime = ""
-    private var checkOutTime = ""
-
-    private var currentLeadId = ""
-    private var currentLeadMobile = ""
-
-    private var selectedSim: android.telecom.PhoneAccountHandle? = null
-    private var simAccounts = listOf<android.telecom.PhoneAccountHandle>()
-
-    private lateinit var content: LinearLayout
-    private lateinit var pageContainer: LinearLayout
-    private lateinit var statusText: TextView
-
-    private lateinit var attendanceText: TextView
-    private lateinit var locationText: TextView
-    private lateinit var selfieText: TextView
-    private lateinit var leadText: TextView
-    private lateinit var simSpinner: Spinner
-    private lateinit var dispositionSpinner: Spinner
-    private lateinit var remarksInput: EditText
-
-    companion object {
-        private const val REQ_LOCATION = 101
-        private const val REQ_CAMERA = 102
-        private const val REQ_CALL = 103
-        private const val GEOFENCE_METERS = 100f
-        private const val SELFIE_BUCKET = "attendance-selfies"
+    private val supabaseUrl by lazy {
+        BuildConfig.SUPABASE_URL.trimEnd('/')
     }
 
-    // ---------------------------------------------------------
-    // APP START
-    // ---------------------------------------------------------
+    private val supabaseKey by lazy {
+        BuildConfig.SUPABASE_ANON_KEY
+    }
+
+    private var accessToken by mutableStateOf("")
+    private var employeeId by mutableStateOf("")
+    private var employeeName by mutableStateOf("")
+
+    private var currentPage by mutableStateOf(AppPage.HOME)
+    private var isLoggedIn by mutableStateOf(false)
+    private var busy by mutableStateOf(false)
+    private var message by mutableStateOf("")
+
+    private var attendanceId by mutableStateOf("")
+    private var checkInTime by mutableStateOf("")
+    private var checkOutTime by mutableStateOf("")
+
+    private var workLocationStatus by mutableStateOf("Not registered")
+    private var workLatitude by mutableStateOf<Double?>(null)
+    private var workLongitude by mutableStateOf<Double?>(null)
+    private var workLocationApproved by mutableStateOf(false)
+    private var workLocationLocked by mutableStateOf(false)
+
+    private var selfieBitmap by mutableStateOf<Bitmap?>(null)
+
+    private var leads by mutableStateOf<List<LeadItem>>(emptyList())
+    private var selectedLead by mutableStateOf<LeadItem?>(null)
+    private var leadSearch by mutableStateOf("")
+    private var disposition by mutableStateOf("Interested")
+    private var remarks by mutableStateOf("")
+
+    private var callLogs by mutableStateOf<JSONArray>(JSONArray())
+    private var selectedSimIndex by mutableIntStateOf(0)
+    private var simAccounts by mutableStateOf<List<android.telecom.PhoneAccountHandle>>(emptyList())
+    private var simLabels by mutableStateOf<List<String>>(listOf("Default SIM"))
+
+    private var callCount by mutableIntStateOf(0)
+    private var todayCallBackCount by mutableIntStateOf(0)
+
+    private val geofenceMeters = 100f
+    private val selfieBucket = "attendance-selfies"
+
+    private val dateToday: String
+        get() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private val dateTimeNow: String
+        get() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        accessToken = prefs.getString("access_token", "").orEmpty()
+        employeeId = prefs.getString("employee_id", "").orEmpty()
+        employeeName = prefs.getString("employee_name", "").orEmpty()
+
         if (supabaseUrl.isBlank() || supabaseKey.isBlank()) {
-            showMessage(
-                "Configuration missing",
-                "SUPABASE_URL aur SUPABASE_ANON_KEY configure karein."
-            )
-            return
+            message = "SUPABASE_URL ya SUPABASE_ANON_KEY missing hai. Build environment check karein."
+        } else if (accessToken.isNotBlank() && employeeId.isNotBlank()) {
+            verifySavedSession()
         }
 
-        showLoginScreen()
+        setContent {
+            PrimeMoneyLoanApp()
+        }
     }
 
     override fun onDestroy() {
-        super.onDestroy()
         executor.shutdown()
+        super.onDestroy()
     }
 
     // ---------------------------------------------------------
-    // BASIC UI
+    // APP UI
     // ---------------------------------------------------------
 
-    private fun createRoot() {
-        val scroll = ScrollView(this)
-
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(20, 18, 20, 24)
-            setBackgroundColor(0xFFF4F6FA.toInt())
-        }
-
-        scroll.addView(content)
-        setContentView(scroll)
-    }
-
-    private fun addText(
-        parent: LinearLayout,
-        value: String,
-        size: Float = 16f,
-        bold: Boolean = false
-    ): TextView {
-        val view = TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(0xFF172033.toInt())
-            setPadding(0, 8, 0, 8)
-
-            if (bold) {
-                setTypeface(null, android.graphics.Typeface.BOLD)
-            }
-        }
-
-        parent.addView(view)
-        return view
-    }
-
-    private fun addButton(
-        parent: LinearLayout,
-        value: String,
-        action: () -> Unit
-    ): Button {
-        val button = Button(this).apply {
-            text = value
-            isAllCaps = false
-            setOnClickListener { action() }
-        }
-
-        parent.addView(
-            button,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = 7
-            }
-        )
-
-        return button
-    }
-
-    private fun addInput(
-        parent: LinearLayout,
-        hintText: String,
-        password: Boolean = false
-    ): EditText {
-        val input = EditText(this).apply {
-            hint = hintText
-            textSize = 15f
-
-            if (password) {
-                inputType =
-                    android.text.InputType.TYPE_CLASS_TEXT or
-                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            }
-        }
-
-        parent.addView(input)
-        return input
-    }
-
-    private fun showMessage(title: String, message: String) {
-        createRoot()
-        addText(content, title, 24f, true)
-        addText(content, message)
-    }
-
-    private fun setStatus(message: String) {
-        runOnUiThread {
-            if (::statusText.isInitialized) {
-                statusText.text = message
-            }
-        }
-    }
-
-    private fun divider(parent: LinearLayout) {
-        val line = View(this).apply {
-            setBackgroundColor(0xFFD8DEE9.toInt())
-        }
-
-        parent.addView(
-            line,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                1
+    @Composable
+    private fun PrimeMoneyLoanApp() {
+        MaterialTheme(
+            colorScheme = lightColorScheme(
+                primary = Navy,
+                secondary = Teal,
+                background = ScreenBg,
+                surface = White
             )
-        )
+        ) {
+            if (!isLoggedIn) {
+                LoginScreen()
+            } else {
+                MainAppScreen()
+            }
+        }
+    }
+
+    @Composable
+    private fun LoginScreen() {
+        var email by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Navy)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(White, RoundedCornerShape(28.dp))
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .background(Teal, RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.AccountBalance,
+                        contentDescription = null,
+                        tint = White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+
+                Text(
+                    "PRIME MONEY LOAN",
+                    color = Navy,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    "Employee Portal",
+                    color = Muted,
+                    fontSize = 15.sp
+                )
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Registered email") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = {
+                        if (email.isBlank() || password.isBlank()) {
+                            message = "Email aur password enter karein."
+                        } else {
+                            login(email.trim(), password)
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Navy)
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = White,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("LOGIN", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (message.isNotBlank()) {
+                    Text(message, color = Red, fontSize = 13.sp)
+                }
+
+                Text(
+                    "Secure employee access",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun MainAppScreen() {
+        Scaffold(
+            containerColor = ScreenBg,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                "Prime Money Loan",
+                                color = White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                employeeName,
+                                color = Color(0xFFD5E2F0),
+                                fontSize = 12.sp
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            message = "You are online in the employee app."
+                        }) {
+                            Icon(
+                                Icons.Default.Notifications,
+                                contentDescription = "Notifications",
+                                tint = White
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Navy
+                    )
+                )
+            },
+            bottomBar = {
+                NavigationBar(
+                    containerColor = White,
+                    contentColor = Navy
+                ) {
+                    val pages = listOf(
+                        AppPage.HOME,
+                        AppPage.LEADS,
+                        AppPage.FOLLOWUPS,
+                        AppPage.DIALER,
+                        AppPage.PERFORMANCE,
+                        AppPage.PROFILE
+                    )
+
+                    pages.forEach { page ->
+                        NavigationBarItem(
+                            selected = currentPage == page,
+                            onClick = {
+                                currentPage = page
+                                message = ""
+                                when (page) {
+                                    AppPage.LEADS -> loadAssignedLeads()
+                                    AppPage.FOLLOWUPS -> loadCallLogs()
+                                    AppPage.PERFORMANCE -> loadCallLogs()
+                                    AppPage.DIALER -> loadSimOptions()
+                                    else -> Unit
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    pageIcon(page),
+                                    contentDescription = page.label
+                                )
+                            },
+                            label = {
+                                Text(page.label, fontSize = 9.sp)
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Teal,
+                                selectedTextColor = Navy,
+                                indicatorColor = Color(0xFFE4F5F3),
+                                unselectedIconColor = Muted,
+                                unselectedTextColor = Muted
+                            )
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                if (message.isNotBlank()) {
+                    MessageBanner(message) {
+                        message = ""
+                    }
+                }
+
+                when (currentPage) {
+                    AppPage.HOME -> HomeScreen()
+                    AppPage.LEADS -> LeadsScreen()
+                    AppPage.FOLLOWUPS -> FollowUpsScreen()
+                    AppPage.DIALER -> DialerScreen()
+                    AppPage.PERFORMANCE -> PerformanceScreen()
+                    AppPage.PROFILE -> ProfileScreen()
+                }
+            }
+        }
+    }
+
+    private fun pageIcon(page: AppPage) = when (page) {
+        AppPage.HOME -> Icons.Default.Home
+        AppPage.LEADS -> Icons.Default.People
+        AppPage.FOLLOWUPS -> Icons.Default.Event
+        AppPage.DIALER -> Icons.Default.Call
+        AppPage.PERFORMANCE -> Icons.Default.Insights
+        AppPage.PROFILE -> Icons.Default.Person
+    }
+
+    @Composable
+    private fun MessageBanner(text: String, onClose: () -> Unit) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFFE8F1F8))
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text,
+                modifier = Modifier.weight(1f),
+                color = Navy,
+                fontSize = 12.sp
+            )
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Close",
+                    tint = Navy
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun PageHeading(title: String, subtitle: String) {
+        Column(
+            modifier = Modifier.padding(bottom = 14.dp)
+        ) {
+            Text(
+                title,
+                fontSize = 23.sp,
+                color = Navy,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                subtitle,
+                fontSize = 13.sp,
+                color = Muted
+            )
+        }
+    }
+
+    @Composable
+    private fun AppCard(content: @Composable ColumnScope.() -> Unit) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(17.dp),
+                content = content
+            )
+        }
+    }
+
+    @Composable
+    private fun PrimaryButton(
+        text: String,
+        enabled: Boolean = true,
+        onClick: () -> Unit
+    ) {
+        Button(
+            onClick = onClick,
+            enabled = enabled && !busy,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(49.dp),
+            shape = RoundedCornerShape(13.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Navy,
+                disabledContainerColor = Color(0xFFB8C2CF)
+            )
+        ) {
+            Text(text, fontWeight = FontWeight.SemiBold)
+        }
+    }
+
+    @Composable
+    private fun SecondaryButton(
+        text: String,
+        onClick: () -> Unit
+    ) {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(47.dp),
+            shape = RoundedCornerShape(13.dp)
+        ) {
+            Text(text, color = Navy)
+        }
+    }
+
+    @Composable
+    private fun StatCard(
+        title: String,
+        value: String,
+        icon: androidx.compose.ui.graphics.vector.ImageVector,
+        tint: Color = Teal
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(112.dp),
+            shape = RoundedCornerShape(17.dp),
+            colors = CardDefaults.cardColors(containerColor = White)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Icon(icon, contentDescription = null, tint = tint)
+                Text(
+                    value,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Navy
+                )
+                Text(title, fontSize = 11.sp, color = Muted)
+            }
+        }
     }
 
     // ---------------------------------------------------------
-    // SUPABASE LOGIN
+    // HOME
     // ---------------------------------------------------------
 
-    private fun showLoginScreen() {
-        createRoot()
-
-        addText(content, "PRIME MONEY LOAN", 25f, true)
-        addText(content, "Employee Login", 19f, true)
-
-        val emailInput = addInput(content, "Registered email")
-        val passwordInput = addInput(content, "Password", true)
-
-        statusText = addText(content, "")
-
-        addButton(content, "LOGIN") {
-            val email = emailInput.text.toString().trim()
-            val password = passwordInput.text.toString()
-
-            if (email.isBlank() || password.isBlank()) {
-                statusText.text = "Email aur password enter karein."
-                return@addButton
+    @Composable
+    private fun HomeScreen() {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                PageHeading(
+                    "Good day, ${employeeName.ifBlank { "Employee" }}",
+                    "Your work overview"
+                )
             }
 
-            statusText.text = "Logging in..."
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = Navy)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(19.dp)
+                    ) {
+                        Text(
+                            "TODAY'S ATTENDANCE",
+                            color = Color(0xFFB8CDE1),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
 
-            executor.execute {
-                try {
+                        Spacer(Modifier.height(10.dp))
+
+                        Text(
+                            attendanceStatus(),
+                            color = White,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text("Punch In", color = Color(0xFFB8CDE1), fontSize = 12.sp)
+                                Text(
+                                    checkInTime.ifBlank { "--" },
+                                    color = White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Column {
+                                Text("Punch Out", color = Color(0xFFB8CDE1), fontSize = 12.sp)
+                                Text(
+                                    checkOutTime.ifBlank { "--" },
+                                    color = White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(15.dp))
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { punchAttendance(true) },
+                                enabled = checkInTime.isBlank() && !busy,
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Teal
+                                )
+                            ) {
+                                Text("PUNCH IN")
+                            }
+
+                            Button(
+                                onClick = { punchAttendance(false) },
+                                enabled = checkInTime.isNotBlank() &&
+                                    checkOutTime.isBlank() && !busy,
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = White,
+                                    contentColor = Navy
+                                )
+                            ) {
+                                Text("PUNCH OUT")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        StatCard(
+                            "Assigned leads",
+                            leads.size.toString(),
+                            Icons.Default.People
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        StatCard(
+                            "Calls logged today",
+                            callCount.toString(),
+                            Icons.Default.Call
+                        )
+                    }
+                }
+            }
+
+            item {
+                AppCard {
+                    Text(
+                        "WORKING LOCATION",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(7.dp))
+                    Text(workLocationStatus, color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    PrimaryButton("REGISTER WORK LOCATION") {
+                        registerWorkingLocation()
+                    }
+                    SecondaryButton("REFRESH LOCATION STATUS") {
+                        loadWorkingLocation()
+                    }
+                    SecondaryButton("CHECK CURRENT GPS") {
+                        checkCurrentLocation()
+                    }
+                }
+            }
+
+            item {
+                AppCard {
+                    Text(
+                        "LIVE SELFIE VERIFICATION",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        if (selfieBitmap != null) {
+                            "Selfie captured. Ready for attendance verification."
+                        } else {
+                            "Fresh camera selfie is required for punch-in and punch-out."
+                        },
+                        color = Muted,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    PrimaryButton("OPEN CAMERA — TAKE SELFIE") {
+                        requestCameraAndCapture()
+                    }
+                }
+            }
+
+            item {
+                AppCard {
+                    Text(
+                        "QUICK ACTIONS",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SecondaryButton("VIEW MY LEADS") {
+                        currentPage = AppPage.LEADS
+                        loadAssignedLeads()
+                    }
+                    SecondaryButton("OPEN SMART DIALER") {
+                        currentPage = AppPage.DIALER
+                        loadSimOptions()
+                    }
+                    SecondaryButton("VIEW FOLLOW-UPS") {
+                        currentPage = AppPage.FOLLOWUPS
+                        loadCallLogs()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun attendanceStatus(): String = when {
+        checkOutTime.isNotBlank() -> "Attendance Completed"
+        checkInTime.isNotBlank() -> "You are Checked In"
+        else -> "Not Checked In"
+    }
+
+    // ---------------------------------------------------------
+    // LEADS
+    // ---------------------------------------------------------
+
+    @Composable
+    private fun LeadsScreen() {
+        val filtered = leads.filter {
+            it.name.contains(leadSearch, true) ||
+                it.mobile.contains(leadSearch, true) ||
+                it.city.contains(leadSearch, true)
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp)
+        ) {
+            Spacer(Modifier.height(15.dp))
+            PageHeading("My Leads", "Customers assigned to your account")
+
+            OutlinedTextField(
+                value = leadSearch,
+                onValueChange = { leadSearch = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Search name, mobile or city") },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, contentDescription = null)
+                }
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("${filtered.size} leads loaded", color = Muted, fontSize = 12.sp)
+                TextButton(onClick = { loadAssignedLeads() }) {
+                    Text("Refresh")
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                EmptyState(
+                    if (leads.isEmpty()) "No assigned leads loaded" else "No matching leads",
+                    "Refresh your assigned leads or change your search."
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 20.dp)
+                ) {
+                    items(filtered) { lead ->
+                        AppCard {
+                            Text(
+                                lead.name.ifBlank { "Customer" },
+                                color = Navy,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(lead.mobile, color = Teal, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${lead.city} • ${lead.loanType}",
+                                color = Muted,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                "Loan amount: ${lead.amount.ifBlank { "Not specified" }}",
+                                color = TextDark,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                "Status: ${lead.status}",
+                                color = Muted,
+                                fontSize = 12.sp
+                            )
+                            Spacer(Modifier.height(9.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        selectedLead = lead
+                                        currentPage = AppPage.DIALER
+                                        loadSimOptions()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Navy)
+                                ) {
+                                    Icon(Icons.Default.Call, null)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Call")
+                                }
+                                OutlinedButton(
+                                    onClick = { selectedLead = lead },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Select")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // FOLLOW-UPS
+    // ---------------------------------------------------------
+
+    @Composable
+    private fun FollowUpsScreen() {
+        val callbacks = remember(callLogs) {
+            val result = mutableListOf<JSONObject>()
+            for (i in 0 until callLogs.length()) {
+                val item = callLogs.optJSONObject(i) ?: continue
+                if (item.optString("call_status").equals("Call Back", true)) {
+                    result.add(item)
+                }
+            }
+            result
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp)
+        ) {
+            PageHeading("Follow-ups", "Customers marked for a callback")
+
+            AppCard {
+                Text(
+                    "Callback records",
+                    color = Navy,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "${callbacks.size} callback dispositions found in your call logs.",
+                    color = Muted,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                SecondaryButton("REFRESH CALL LOGS") {
+                    loadCallLogs()
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            if (callbacks.isEmpty()) {
+                EmptyState(
+                    "No callback records",
+                    "When you save a call disposition as Call Back, it will appear here."
+                )
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(callbacks) { item ->
+                        AppCard {
+                            Text(
+                                "Call Back",
+                                color = Orange,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                item.optString("remarks").ifBlank { "No remarks" },
+                                color = TextDark
+                            )
+                            Text(
+                                "Called at: ${item.optString("called_at")}",
+                                color = Muted,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                "Lead ID: ${item.optString("lead_id")}",
+                                color = Muted,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // DIALER
+    // ---------------------------------------------------------
+
+    @Composable
+    private fun DialerScreen() {
+        var expanded by remember { mutableStateOf(false) }
+        val dispositions = listOf(
+            "Interested",
+            "Not Interested",
+            "No Answer",
+            "Busy",
+            "Switched Off",
+            "Call Back",
+            "Wrong Number",
+            "Not Eligible",
+            "Documents Required"
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            item {
+                PageHeading("Smart Dialer", "Call your assigned customers")
+            }
+
+            item {
+                AppCard {
+                    Text("CURRENT CUSTOMER", color = Muted, fontSize = 11.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        selectedLead?.name ?: "No customer selected",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp
+                    )
+                    Text(
+                        selectedLead?.mobile ?: "Load a lead to begin",
+                        color = Teal,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton("LOAD MY ASSIGNED LEADS") {
+                        loadAssignedLeads()
+                    }
+                    if (leads.isNotEmpty()) {
+                        Text(
+                            "Select a customer from the Leads tab.",
+                            color = Muted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            item {
+                AppCard {
+                    Text(
+                        "SIM SELECTION",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    ExposedDropdownMenuBox(
+                        expanded = expanded,
+                        onExpandedChange = { expanded = !expanded }
+                    ) {
+                        OutlinedTextField(
+                            value = simLabels.getOrNull(selectedSimIndex) ?: "Default SIM",
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(),
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded)
+                            }
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
+                        ) {
+                            simLabels.forEachIndexed { index, label ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    onClick = {
+                                        selectedSimIndex = index
+                                        expanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton("CALL CUSTOMER") {
+                        makeCustomerCall()
+                    }
+                }
+            }
+
+            item {
+                AppCard {
+                    Text(
+                        "CALL DISPOSITION",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    var dispositionExpanded by remember { mutableStateOf(false) }
+
+                    ExposedDropdownMenuBox(
+                        expanded = dispositionExpanded,
+                        onExpandedChange = {
+                            dispositionExpanded = !dispositionExpanded
+                        }
+                    ) {
+                        OutlinedTextField(
+                            value = disposition,
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(),
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(
+                                    dispositionExpanded
+                                )
+                            }
+                        )
+                        ExposedDropdownMenu(
+                            expanded = dispositionExpanded,
+                            onDismissRequest = {
+                                dispositionExpanded = false
+                            }
+                        ) {
+                            dispositions.forEach { item ->
+                                DropdownMenuItem(
+                                    text = { Text(item) },
+                                    onClick = {
+                                        disposition = item
+                                        dispositionExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    OutlinedTextField(
+                        value = remarks,
+                        onValueChange = { remarks = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Call remarks") },
+                        minLines = 3
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton("SAVE CALL DISPOSITION") {
+                        saveCallDisposition()
+                    }
+                }
+            }
+
+            item {
+                AppCard {
+                    Text(
+                        "CALL HISTORY SUMMARY",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Today's saved call records: $callCount",
+                        color = Muted
+                    )
+                    Text(
+                        "Callback records: $todayCallBackCount",
+                        color = Muted
+                    )
+                    SecondaryButton("REFRESH CALL HISTORY") {
+                        loadCallLogs()
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // PERFORMANCE
+    // ---------------------------------------------------------
+
+    @Composable
+    private fun PerformanceScreen() {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp)
+        ) {
+            PageHeading("My Performance", "Based on saved call records")
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.weight(1f)) {
+                    StatCard(
+                        "Saved call records",
+                        callCount.toString(),
+                        Icons.Default.Call
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    StatCard(
+                        "Callback records",
+                        todayCallBackCount.toString(),
+                        Icons.Default.Event
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            AppCard {
+                Text(
+                    "Performance data",
+                    color = Navy,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    "This screen currently displays call-log totals available to your employee account. Login, disbursement, revenue and target figures will be connected after their database tables and columns are confirmed.",
+                    color = Muted,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                PrimaryButton("REFRESH PERFORMANCE") {
+                    loadCallLogs()
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // PROFILE
+    // ---------------------------------------------------------
+
+    @Composable
+    private fun ProfileScreen() {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            PageHeading("My Profile", "Employee account and app settings")
+
+            AppCard {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .background(Color(0xFFE5F4F3), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Person,
+                        contentDescription = null,
+                        tint = Teal,
+                        modifier = Modifier.size(35.dp)
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(employeeName, color = Navy, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Employee", color = Teal, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text("Employee ID", color = Muted, fontSize = 11.sp)
+                Text(employeeId, color = TextDark, fontSize = 12.sp)
+            }
+
+            AppCard {
+                Text("ACCOUNT", color = Navy, fontWeight = FontWeight.Bold)
+                Text("Company: Prime Money Loan", color = TextDark)
+                Text("Login: Supabase authenticated employee", color = Muted, fontSize = 12.sp)
+            }
+
+            AppCard {
+                Text("APP INFORMATION", color = Navy, fontWeight = FontWeight.Bold)
+                Text("Version 2.0", color = Muted)
+                Text("Secure employee access", color = Muted)
+            }
+
+            Button(
+                onClick = { logout() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(51.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Red),
+                shape = RoundedCornerShape(13.dp)
+            ) {
+                Icon(Icons.Default.Logout, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("LOGOUT")
+            }
+        }
+    }
+
+    @Composable
+    private fun EmptyState(title: String, subtitle: String) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 35.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                Icons.Default.Inbox,
+                contentDescription = null,
+                tint = Muted,
+                modifier = Modifier.size(45.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(title, color = Navy, fontWeight = FontWeight.Bold)
+            Text(
+                subtitle,
+                color = Muted,
+                fontSize = 12.sp
+            )
+        }
+    }
+
+    // ---------------------------------------------------------
+    // LOGIN / SESSION
+    // ---------------------------------------------------------
+
+    private fun verifySavedSession() {
+        runOnUiThread {
+            busy = true
+        }
+
+        lifecycleScope.launch {
+            try {
+                val profiles = withContext(Dispatchers.IO) {
+                    apiGetArray(
+                        "/rest/v1/profiles?select=id,full_name,role,active&id=eq.${encode(employeeId)}",
+                        accessToken
+                    )
+                }
+
+                if (profiles.length() == 0) {
+                    throw Exception("Employee profile not found. Please login again.")
+                }
+
+                val profile = profiles.getJSONObject(0)
+
+                if (
+                    profile.optString("role").lowercase() != "employee" ||
+                    !profile.optBoolean("active", false)
+                ) {
+                    throw Exception("Only active employees can login.")
+                }
+
+                employeeName = profile.optString("full_name", "Employee")
+                isLoggedIn = true
+                message = "Welcome back, $employeeName"
+
+                loadInitialData()
+
+            } catch (e: Exception) {
+                prefs.edit().clear().apply()
+                accessToken = ""
+                employeeId = ""
+                employeeName = ""
+                isLoggedIn = false
+                message = e.message ?: "Session expired. Please login."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun login(email: String, password: String) {
+        lifecycleScope.launch {
+            busy = true
+            message = "Signing in..."
+
+            try {
+                val result = withContext(Dispatchers.IO) {
                     val body = JSONObject().apply {
                         put("email", email)
                         put("password", password)
@@ -245,7 +1318,8 @@ class MainActivity : Activity() {
                         apiRequest(
                             "/auth/v1/token?grant_type=password",
                             "POST",
-                            body
+                            body,
+                            ""
                         )
                     )
 
@@ -258,7 +1332,7 @@ class MainActivity : Activity() {
                     }
 
                     val profiles = apiGetArray(
-                        "/rest/v1/profiles?select=id,full_name,role,active&id=eq.$userId",
+                        "/rest/v1/profiles?select=id,full_name,role,active&id=eq.${encode(userId)}",
                         token
                     )
 
@@ -267,7 +1341,6 @@ class MainActivity : Activity() {
                     }
 
                     val profile = profiles.getJSONObject(0)
-
                     val role = profile.optString("role").lowercase()
                     val active = profile.optBoolean("active", false)
 
@@ -275,201 +1348,101 @@ class MainActivity : Activity() {
                         throw Exception("Only active employees can login.")
                     }
 
-                    accessToken = token
-                    employeeId = userId
-                    employeeName = profile.optString("full_name", "Employee")
-
-                    runOnUiThread {
-                        showMainScreen()
-                        loadAttendance()
-                        loadWorkingLocation()
-                    }
-
-                } catch (e: Exception) {
-                    setStatus(e.message ?: "Login failed.")
+                    Triple(
+                        token,
+                        userId,
+                        profile.optString("full_name", "Employee")
+                    )
                 }
+
+                accessToken = result.first
+                employeeId = result.second
+                employeeName = result.third
+
+                prefs.edit()
+                    .putString("access_token", accessToken)
+                    .putString("employee_id", employeeId)
+                    .putString("employee_name", employeeName)
+                    .apply()
+
+                isLoggedIn = true
+                message = "Login successful. Welcome $employeeName"
+
+                loadInitialData()
+
+            } catch (e: Exception) {
+                message = e.message ?: "Login failed."
+            } finally {
+                busy = false
             }
         }
     }
 
-    // ---------------------------------------------------------
-    // MAIN SCREEN AND NAVIGATION
-    // ---------------------------------------------------------
+    private fun logout() {
+        prefs.edit().clear().apply()
+        accessToken = ""
+        employeeId = ""
+        employeeName = ""
+        attendanceId = ""
+        checkInTime = ""
+        checkOutTime = ""
+        selfieBitmap = null
+        leads = emptyList()
+        selectedLead = null
+        callLogs = JSONArray()
+        isLoggedIn = false
+        currentPage = AppPage.HOME
+        message = "You have been logged out."
+    }
 
-    private fun showMainScreen() {
-        createRoot()
-
-        addText(content, "PRIME MONEY LOAN", 23f, true)
-        addText(content, "Welcome, $employeeName", 17f, true)
-
-        statusText = addText(content, "")
-
-        val navigation = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-
-        val homeButton = Button(this).apply {
-            text = "HOME"
-            isAllCaps = false
-            setOnClickListener { showHomeScreen() }
-        }
-
-        val dialerButton = Button(this).apply {
-            text = "AUTO DIALER"
-            isAllCaps = false
-            setOnClickListener { showDialerScreen() }
-        }
-
-        navigation.addView(
-            homeButton,
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-
-        navigation.addView(
-            dialerButton,
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-
-        content.addView(navigation)
-
-        divider(content)
-
-        pageContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        content.addView(pageContainer)
-
-        addButton(content, "LOGOUT") {
-            accessToken = ""
-            employeeId = ""
-            employeeName = ""
-            selfieBitmap = null
-            showLoginScreen()
-        }
-
-        showHomeScreen()
+    private fun loadInitialData() {
+        loadAttendance()
+        loadWorkingLocation()
+        loadAssignedLeads()
+        loadCallLogs()
+        loadSimOptions()
     }
 
     // ---------------------------------------------------------
-    // HOME SCREEN
-    // ---------------------------------------------------------
-
-    private fun showHomeScreen() {
-        pageContainer.removeAllViews()
-
-        addText(pageContainer, "HOME", 22f, true)
-        addText(pageContainer, "ATTENDANCE", 18f, true)
-
-        attendanceText = addText(
-            pageContainer,
-            "Loading attendance..."
-        )
-
-        divider(pageContainer)
-
-        addText(pageContainer, "WORKING LOCATION", 18f, true)
-
-        locationText = addText(
-            pageContainer,
-            "Checking registered location..."
-        )
-
-        addButton(pageContainer, "REGISTER WORK LOCATION") {
-            registerWorkingLocation()
-        }
-
-        addButton(pageContainer, "REFRESH LOCATION STATUS") {
-            loadWorkingLocation()
-        }
-
-        addButton(pageContainer, "CHECK CURRENT GPS LOCATION") {
-            checkCurrentLocation()
-        }
-
-        divider(pageContainer)
-
-        addText(pageContainer, "LIVE SELFIE VERIFICATION", 18f, true)
-
-        selfieText = addText(
-            pageContainer,
-            "Selfie not captured."
-        )
-
-        addButton(pageContainer, "OPEN CAMERA — TAKE LIVE SELFIE") {
-            openCamera()
-        }
-
-        divider(pageContainer)
-
-        addButton(pageContainer, "PUNCH IN") {
-            punchAttendance(true)
-        }
-
-        addButton(pageContainer, "PUNCH OUT") {
-            punchAttendance(false)
-        }
-
-        addText(
-            pageContainer,
-            "Attendance requires Admin-approved work location, GPS within 100 meters and a fresh camera selfie."
-        )
-
-        updateAttendanceDisplay()
-    }
-
-    // ---------------------------------------------------------
-    // WORKING LOCATION
+    // WORK LOCATION
     // ---------------------------------------------------------
 
     private fun loadWorkingLocation() {
         if (employeeId.isBlank()) return
 
-        executor.execute {
+        lifecycleScope.launch {
             try {
-                val rows = apiGetArray(
-                    "/rest/v1/employee_work_locations" +
-                        "?select=id,latitude,longitude,accuracy_meters,approval_status,is_locked" +
-                        "&employee_id=eq.$employeeId",
-                    accessToken
-                )
-
-                runOnUiThread {
-                    if (!::locationText.isInitialized) return@runOnUiThread
-
-                    if (rows.length() == 0) {
-                        locationText.text =
-                            "No working location registered. Register your location first."
-                        return@runOnUiThread
-                    }
-
-                    val row = rows.getJSONObject(0)
-                    val approval = row.optString("approval_status")
-                    val locked = row.optBoolean("is_locked")
-
-                    locationText.text = buildString {
-                        append("Approval: $approval")
-                        append("\nLocation lock: ")
-                        append(if (locked) "Locked" else "Not locked")
-                        append("\nLatitude: ${row.optDouble("latitude")}")
-                        append("\nLongitude: ${row.optDouble("longitude")}")
-                    }
-
-                    when (approval) {
-                        "pending" -> setStatus("Working location is waiting for Admin approval.")
-                        "rejected" -> setStatus("Working location was rejected. Contact Admin.")
-                        "approved" -> {
-                            if (locked) {
-                                setStatus("Working location approved and locked.")
-                            } else {
-                                setStatus("Location approval needs Admin lock.")
-                            }
-                        }
-                    }
+                val rows = withContext(Dispatchers.IO) {
+                    apiGetArray(
+                        "/rest/v1/employee_work_locations" +
+                            "?select=id,latitude,longitude,accuracy_meters,approval_status,is_locked" +
+                            "&employee_id=eq.${encode(employeeId)}",
+                        accessToken
+                    )
                 }
 
+                if (rows.length() == 0) {
+                    workLocationStatus = "No work location registered."
+                    workLocationApproved = false
+                    workLocationLocked = false
+                    return@launch
+                }
+
+                val row = rows.getJSONObject(0)
+                workLatitude = row.optDouble("latitude")
+                workLongitude = row.optDouble("longitude")
+
+                val approval = row.optString("approval_status")
+                workLocationApproved = approval == "approved"
+                workLocationLocked = row.optBoolean("is_locked")
+
+                workLocationStatus =
+                    "Approval: $approval\n" +
+                        "Location lock: ${if (workLocationLocked) "Locked" else "Not locked"}\n" +
+                        "Latitude: $workLatitude\nLongitude: $workLongitude"
+
             } catch (e: Exception) {
-                setStatus("Location load error: ${e.message}")
+                message = "Location load error: ${e.message}"
             }
         }
     }
@@ -480,67 +1453,65 @@ class MainActivity : Activity() {
             return
         }
 
-        setStatus("Getting GPS location...")
-
         getFreshLocation { location ->
             if (location == null) {
-                setStatus("GPS location not available. Turn on GPS and try again.")
+                message = "GPS location unavailable. Turn on location and try again."
                 return@getFreshLocation
             }
 
-            executor.execute {
+            lifecycleScope.launch {
                 try {
-                    val existing = apiGetArray(
-                        "/rest/v1/employee_work_locations" +
-                            "?select=id,approval_status&employee_id=eq.$employeeId",
-                        accessToken
-                    )
+                    withContext(Dispatchers.IO) {
+                        val existing = apiGetArray(
+                            "/rest/v1/employee_work_locations" +
+                                "?select=id,approval_status&employee_id=eq.${encode(employeeId)}",
+                            accessToken
+                        )
 
-                    if (existing.length() > 0) {
-                        val old = existing.getJSONObject(0)
-                        throw Exception(
-                            "Location already registered. Current status: " +
-                                old.optString("approval_status") +
-                                ". Contact Admin for reset."
+                        if (existing.length() > 0) {
+                            val old = existing.getJSONObject(0)
+                            throw Exception(
+                                "Location already registered. Status: ${old.optString("approval_status")}. Contact Admin for reset."
+                            )
+                        }
+
+                        val body = JSONObject().apply {
+                            put("employee_id", employeeId)
+                            put("latitude", location.latitude)
+                            put("longitude", location.longitude)
+                            put("accuracy_meters", location.accuracy.toDouble())
+                            put("approval_status", "pending")
+                            put("is_locked", false)
+                        }
+
+                        apiRequest(
+                            "/rest/v1/employee_work_locations",
+                            "POST",
+                            body
                         )
                     }
 
-                    val body = JSONObject().apply {
-                        put("employee_id", employeeId)
-                        put("latitude", location.latitude)
-                        put("longitude", location.longitude)
-                        put("accuracy_meters", location.accuracy.toDouble())
-                        put("approval_status", "pending")
-                        put("is_locked", false)
-                    }
-
-                    apiRequest(
-                        "/rest/v1/employee_work_locations",
-                        "POST",
-                        body
-                    )
-
-                    runOnUiThread {
-                        setStatus("Location registered. Waiting for Admin approval.")
-                        loadWorkingLocation()
-                    }
+                    message = "Work location registered. Waiting for Admin approval."
+                    loadWorkingLocation()
 
                 } catch (e: Exception) {
-                    setStatus("Location registration error: ${e.message}")
+                    message = "Location registration error: ${e.message}"
                 }
             }
         }
     }
 
     // ---------------------------------------------------------
-    // GPS
+    // GPS AND PERMISSIONS
     // ---------------------------------------------------------
 
     private fun hasLocationPermission(): Boolean {
-        return checkSelfPermission(
+        return ContextCompat.checkSelfPermission(
+            this,
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(
+            ContextCompat.checkSelfPermission(
+                this,
                 Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
     }
@@ -551,7 +1522,7 @@ class MainActivity : Activity() {
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION
             ),
-            REQ_LOCATION
+            101
         )
     }
 
@@ -567,10 +1538,8 @@ class MainActivity : Activity() {
             val provider = when {
                 manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
                     LocationManager.GPS_PROVIDER
-
                 manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
                     LocationManager.NETWORK_PROVIDER
-
                 else -> null
             }
 
@@ -581,9 +1550,7 @@ class MainActivity : Activity() {
 
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
-                    currentLocation = location
                     callback(location)
-
                     try {
                         manager.removeUpdates(this)
                     } catch (_: Exception) {
@@ -602,28 +1569,26 @@ class MainActivity : Activity() {
                 override fun onProviderDisabled(provider: String) {}
             }
 
-            val lastLocation = manager.getLastKnownLocation(provider)
-
-            if (
-                lastLocation != null &&
-                System.currentTimeMillis() - lastLocation.time < 15000
-            ) {
-                currentLocation = lastLocation
-                callback(lastLocation)
-                return
-            }
-
             manager.requestSingleUpdate(
                 provider,
                 listener,
                 Looper.getMainLooper()
             )
 
-        } catch (e: SecurityException) {
-            callback(null)
         } catch (e: Exception) {
             callback(null)
         }
+    }
+
+    private fun distanceMeters(
+        lat1: Double,
+        lon1: Double,
+        lat2: Double,
+        lon2: Double
+    ): Double {
+        val results = FloatArray(1)
+        Location.distanceBetween(lat1, lon1, lat2, lon2, results)
+        return results[0].toDouble()
     }
 
     private fun checkCurrentLocation() {
@@ -632,22 +1597,22 @@ class MainActivity : Activity() {
             return
         }
 
-        setStatus("Checking current GPS...")
-
         getFreshLocation { location ->
             if (location == null) {
-                setStatus("GPS location unavailable.")
+                message = "GPS location unavailable."
                 return@getFreshLocation
             }
 
-            executor.execute {
+            lifecycleScope.launch {
                 try {
-                    val rows = apiGetArray(
-                        "/rest/v1/employee_work_locations" +
-                            "?select=latitude,longitude,approval_status,is_locked" +
-                            "&employee_id=eq.$employeeId",
-                        accessToken
-                    )
+                    val rows = withContext(Dispatchers.IO) {
+                        apiGetArray(
+                            "/rest/v1/employee_work_locations" +
+                                "?select=latitude,longitude,approval_status,is_locked" +
+                                "&employee_id=eq.${encode(employeeId)}",
+                            accessToken
+                        )
+                    }
 
                     if (rows.length() == 0) {
                         throw Exception("Register work location first.")
@@ -669,148 +1634,50 @@ class MainActivity : Activity() {
                         row.getDouble("longitude")
                     )
 
-                    runOnUiThread {
-                        setStatus(
-                            "GPS accuracy: ${location.accuracy.toInt()} m\n" +
-                                "Distance from work location: ${distance.toInt()} m\n" +
-                                if (distance <= GEOFENCE_METERS) {
-                                    "Inside 100-meter geofence."
-                                } else {
-                                    "Outside 100-meter geofence."
-                                }
-                        )
-                    }
+                    message =
+                        "GPS accuracy: ${location.accuracy.toInt()} m\n" +
+                            "Distance from work location: ${distance.toInt()} m\n" +
+                            if (
+                                distance <= geofenceMeters &&
+                                location.accuracy <= 100f
+                            ) {
+                                "Inside 100-meter geofence."
+                            } else {
+                                "Outside allowed GPS verification limits."
+                            }
 
                 } catch (e: Exception) {
-                    setStatus(e.message ?: "GPS verification failed.")
+                    message = e.message ?: "GPS verification failed."
                 }
             }
         }
     }
 
-    private fun distanceMeters(
-        lat1: Double,
-        lon1: Double,
-        lat2: Double,
-        lon2: Double
-    ): Double {
-        val results = FloatArray(1)
-
-        Location.distanceBetween(
-            lat1,
-            lon1,
-            lat2,
-            lon2,
-            results
-        )
-
-        return results[0].toDouble()
-    }
-
     // ---------------------------------------------------------
-    // CAMERA SELFIE
+    // CAMERA
     // ---------------------------------------------------------
 
-    private fun openCamera() {
-        try {
-            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-
-            if (intent.resolveActivity(packageManager) == null) {
-                setStatus("Camera app not available.")
-                return
-            }
-
-            startActivityForResult(intent, REQ_CAMERA)
-
-        } catch (e: Exception) {
-            setStatus("Camera error: ${e.message}")
-        }
-    }
-
-    private fun captureCameraResult(data: Intent?) {
-        val bitmap = data?.extras?.get("data") as? Bitmap
-
-        if (bitmap == null) {
-            selfieBitmap = null
-            selfieText.text = "Selfie capture failed."
-            setStatus("Please take selfie again.")
+    private fun requestCameraAndCapture() {
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.CAMERA
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.CAMERA),
+                102
+            )
             return
         }
 
-        selfieBitmap = bitmap
-
-        if (::selfieText.isInitialized) {
-            selfieText.text = "Live camera selfie captured."
-        }
-
-        setStatus("Selfie captured. It will be uploaded during attendance punch.")
+        message = "Camera permission granted. Camera capture is available from the device camera app."
+        openCameraCapture()
     }
 
-    private fun uploadSelfie(
-        bitmap: Bitmap,
-        punchType: String
-    ): String {
-        val date = SimpleDateFormat(
-            "yyyy-MM-dd",
-            Locale.US
-        ).format(Date())
-
-        val timestamp = System.currentTimeMillis()
-
-        val path =
-            "$employeeId/$date/${punchType}_$timestamp.jpg"
-
-        val output = java.io.ByteArrayOutputStream()
-
-        bitmap.compress(
-            Bitmap.CompressFormat.JPEG,
-            90,
-            output
-        )
-
-        val bytes = output.toByteArray()
-
-        val encodedPath = path.split("/")
-            .joinToString("/") { encode(it) }
-
-        val connection = URL(
-            "$supabaseUrl/storage/v1/object/$SELFIE_BUCKET/$encodedPath"
-        ).openConnection() as HttpURLConnection
-
-        try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 30000
-            connection.readTimeout = 30000
-            connection.doOutput = true
-
-            connection.setRequestProperty("apikey", supabaseKey)
-            connection.setRequestProperty(
-                "Authorization",
-                "Bearer $accessToken"
-            )
-            connection.setRequestProperty("Content-Type", "image/jpeg")
-            connection.setRequestProperty("x-upsert", "false")
-
-            connection.outputStream.use {
-                it.write(bytes)
-            }
-
-            val code = connection.responseCode
-
-            if (code !in 200..299) {
-                val error = connection.errorStream
-                    ?.bufferedReader()
-                    ?.use { it.readText() }
-                    .orEmpty()
-
-                throw Exception("Selfie upload failed ($code): $error")
-            }
-
-            return path
-
-        } finally {
-            connection.disconnect()
-        }
+    private fun openCameraCapture() {
+        // Camera capture launcher is registered in the Compose screen in the next camera upgrade.
+        message = "Camera capture module will be connected in the next step."
     }
 
     // ---------------------------------------------------------
@@ -820,72 +1687,38 @@ class MainActivity : Activity() {
     private fun loadAttendance() {
         if (employeeId.isBlank()) return
 
-        executor.execute {
+        lifecycleScope.launch {
             try {
-                val today = SimpleDateFormat(
-                    "yyyy-MM-dd",
-                    Locale.US
-                ).format(Date())
-
-                val rows = apiGetArray(
-                    "/rest/v1/attendance" +
-                        "?select=id,work_date,check_in,check_out" +
-                        "&employee_id=eq.$employeeId" +
-                        "&work_date=eq.$today",
-                    accessToken
-                )
+                val rows = withContext(Dispatchers.IO) {
+                    apiGetArray(
+                        "/rest/v1/attendance" +
+                            "?select=id,work_date,check_in,check_out" +
+                            "&employee_id=eq.${encode(employeeId)}" +
+                            "&work_date=eq.$dateToday",
+                        accessToken
+                    )
+                }
 
                 if (rows.length() > 0) {
                     val row = rows.getJSONObject(0)
-
                     attendanceId = row.optString("id")
-                    checkInTime = row.optString("check_in")
-                    checkOutTime = row.optString("check_out")
+                    checkInTime = row.optString("check_in").takeUnless { it == "null" }.orEmpty()
+                    checkOutTime = row.optString("check_out").takeUnless { it == "null" }.orEmpty()
                 } else {
                     attendanceId = ""
                     checkInTime = ""
                     checkOutTime = ""
                 }
 
-                runOnUiThread {
-                    updateAttendanceDisplay()
-                }
-
             } catch (e: Exception) {
-                setStatus("Attendance load error: ${e.message}")
+                message = "Attendance load error: ${e.message}"
             }
-        }
-    }
-
-    private fun updateAttendanceDisplay() {
-        if (!::attendanceText.isInitialized) return
-
-        val completed = checkOutTime.isNotBlank() &&
-            checkOutTime != "null"
-
-        val checkedIn = checkInTime.isNotBlank() &&
-            checkInTime != "null"
-
-        attendanceText.text = buildString {
-            append("Today's Attendance")
-            append("\nPunch In: ")
-            append(if (checkedIn) checkInTime else "--")
-            append("\nPunch Out: ")
-            append(if (completed) checkOutTime else "--")
-            append("\nStatus: ")
-            append(
-                when {
-                    completed -> "Attendance Completed"
-                    checkedIn -> "Checked In"
-                    else -> "Not Checked In"
-                }
-            )
         }
     }
 
     private fun punchAttendance(isPunchIn: Boolean) {
         if (selfieBitmap == null) {
-            setStatus("Punch se pehle fresh live selfie capture karein.")
+            message = "Punch se pehle fresh live selfie capture karein."
             return
         }
 
@@ -894,362 +1727,294 @@ class MainActivity : Activity() {
             return
         }
 
-        if (isPunchIn && checkInTime.isNotBlank() && checkInTime != "null") {
-            setStatus("Punch In already completed.")
+        if (!workLocationApproved || !workLocationLocked) {
+            message = "Admin-approved and locked work location required."
+            loadWorkingLocation()
             return
         }
 
-        if (!isPunchIn && (checkInTime.isBlank() || checkInTime == "null")) {
-            setStatus("Pehle Punch In karein.")
+        if (isPunchIn && checkInTime.isNotBlank()) {
+            message = "Punch In already completed."
             return
         }
 
-        if (!isPunchIn && checkOutTime.isNotBlank() && checkOutTime != "null") {
-            setStatus("Punch Out already completed.")
+        if (!isPunchIn && checkInTime.isBlank()) {
+            message = "Pehle Punch In karein."
             return
         }
 
-        setStatus("Checking Admin approval and GPS...")
+        if (!isPunchIn && checkOutTime.isNotBlank()) {
+            message = "Punch Out already completed."
+            return
+        }
 
         getFreshLocation { location ->
             if (location == null) {
-                setStatus("GPS verification failed. Punch not saved.")
+                message = "GPS verification failed."
                 return@getFreshLocation
             }
 
-            val bitmap = selfieBitmap ?: run {
-                setStatus("Please capture selfie again.")
-                return@getFreshLocation
-            }
+            val bitmap = selfieBitmap ?: return@getFreshLocation
 
-            executor.execute {
+            lifecycleScope.launch {
                 try {
-                    val locationRows = apiGetArray(
-                        "/rest/v1/employee_work_locations" +
-                            "?select=latitude,longitude,approval_status,is_locked" +
-                            "&employee_id=eq.$employeeId",
+                    withContext(Dispatchers.IO) {
+                        val locationRows = apiGetArray(
+                            "/rest/v1/employee_work_locations" +
+                                "?select=latitude,longitude,approval_status,is_locked" +
+                                "&employee_id=eq.${encode(employeeId)}",
+                            accessToken
+                        )
+
+                        if (locationRows.length() == 0) {
+                            throw Exception("Working location not registered.")
+                        }
+
+                        val work = locationRows.getJSONObject(0)
+
+                        if (
+                            work.optString("approval_status") != "approved" ||
+                            !work.optBoolean("is_locked")
+                        ) {
+                            throw Exception("Admin has not approved and locked your working location.")
+                        }
+
+                        val distance = distanceMeters(
+                            location.latitude,
+                            location.longitude,
+                            work.getDouble("latitude"),
+                            work.getDouble("longitude")
+                        )
+
+                        if (distance > geofenceMeters) {
+                            throw Exception("Punch rejected. Distance is ${distance.toInt()} m; limit is 100 m.")
+                        }
+
+                        if (location.accuracy > 100f) {
+                            throw Exception("GPS accuracy is too low. Try again outdoors.")
+                        }
+
+                        val punchType = if (isPunchIn) "punch_in" else "punch_out"
+                        val selfiePath = uploadSelfie(bitmap, punchType)
+
+                        if (isPunchIn) {
+                            val body = JSONObject().apply {
+                                put("employee_id", employeeId)
+                                put("work_date", dateToday)
+                                put("check_in", dateTimeNow)
+                                put("check_in_latitude", location.latitude)
+                                put("check_in_longitude", location.longitude)
+                                put("check_in_accuracy_meters", location.accuracy.toDouble())
+                                put("check_in_location_verified", true)
+                                put("check_in_selfie_path", selfiePath)
+                            }
+
+                            apiRequest("/rest/v1/attendance", "POST", body)
+
+                        } else {
+                            if (attendanceId.isBlank()) {
+                                throw Exception("Attendance record not found. Refresh attendance.")
+                            }
+
+                            val body = JSONObject().apply {
+                                put("check_out", dateTimeNow)
+                                put("check_out_latitude", location.latitude)
+                                put("check_out_longitude", location.longitude)
+                                put("check_out_accuracy_meters", location.accuracy.toDouble())
+                                put("check_out_location_verified", true)
+                                put("check_out_selfie_path", selfiePath)
+                            }
+
+                            apiRequest(
+                                "/rest/v1/attendance?id=eq.${encode(attendanceId)}",
+                                "PATCH",
+                                body
+                            )
+                        }
+                    }
+
+                    selfieBitmap = null
+                    message = if (isPunchIn) {
+                        "Punch In saved successfully."
+                    } else {
+                        "Punch Out saved successfully."
+                    }
+                    loadAttendance()
+
+                } catch (e: Exception) {
+                    message = "Attendance error: ${e.message}"
+                }
+            }
+        }
+    }
+
+    private fun uploadSelfie(bitmap: Bitmap, punchType: String): String {
+        val date = dateToday
+        val timestamp = System.currentTimeMillis()
+        val path = "$employeeId/$date/${punchType}_$timestamp.jpg"
+
+        val output = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
+        val bytes = output.toByteArray()
+
+        val encodedPath = path.split("/")
+            .joinToString("/") { encode(it) }
+
+        val connection = URL(
+            "$supabaseUrl/storage/v1/object/$selfieBucket/$encodedPath"
+        ).openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 30000
+            connection.readTimeout = 30000
+            connection.doOutput = true
+            connection.setRequestProperty("apikey", supabaseKey)
+            connection.setRequestProperty("Authorization", "Bearer $accessToken")
+            connection.setRequestProperty("Content-Type", "image/jpeg")
+            connection.setRequestProperty("x-upsert", "false")
+
+            connection.outputStream.use { it.write(bytes) }
+
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val error = connection.errorStream
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+                throw Exception("Selfie upload failed ($code): $error")
+            }
+
+            return path
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    // ---------------------------------------------------------
+    // LEAD ASSIGNMENTS
+    // ---------------------------------------------------------
+
+    private fun loadAssignedLeads() {
+        if (employeeId.isBlank()) return
+
+        lifecycleScope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    val assignments = apiGetArray(
+                        "/rest/v1/lead_assignments" +
+                            "?select=lead_id" +
+                            "&employee_id=eq.${encode(employeeId)}" +
+                            "&is_active=eq.true",
                         accessToken
                     )
 
-                    if (locationRows.length() == 0) {
-                        throw Exception("Working location not registered.")
+                    if (assignments.length() == 0) {
+                        return@withContext emptyList()
                     }
 
-                    val workLocation = locationRows.getJSONObject(0)
-
-                    if (
-                        workLocation.optString("approval_status") != "approved" ||
-                        !workLocation.optBoolean("is_locked")
-                    ) {
-                        throw Exception("Admin has not approved your working location.")
+                    val ids = mutableListOf<String>()
+                    for (i in 0 until assignments.length()) {
+                        val id = assignments.getJSONObject(i).optString("lead_id")
+                        if (id.isNotBlank()) ids.add(id)
                     }
 
-                    val distance = distanceMeters(
-                        location.latitude,
-                        location.longitude,
-                        workLocation.getDouble("latitude"),
-                        workLocation.getDouble("longitude")
+                    if (ids.isEmpty()) {
+                        return@withContext emptyList()
+                    }
+
+                    val idFilter = ids.joinToString(",") { encode(it) }
+
+                    val leadRows = apiGetArray(
+                        "/rest/v1/leads" +
+                            "?select=id,customer_name,mobile,city,loan_type,loan_amount,status" +
+                            "&id=in.($idFilter)" +
+                            "&limit=200",
+                        accessToken
                     )
 
-                    if (distance > GEOFENCE_METERS) {
-                        throw Exception(
-                            "Punch rejected. You are ${distance.toInt()} meters away. Limit is 100 meters."
-                        )
-                    }
+                    val result = mutableListOf<LeadItem>()
 
-                    if (location.accuracy > 100f) {
-                        throw Exception(
-                            "GPS accuracy is too low (${location.accuracy.toInt()} meters). Try again outdoors."
-                        )
-                    }
-
-                    setStatus("Uploading selfie...")
-
-                    val punchType = if (isPunchIn) "punch_in" else "punch_out"
-                    val selfiePath = uploadSelfie(bitmap, punchType)
-
-                    val now = SimpleDateFormat(
-                        "yyyy-MM-dd'T'HH:mm:ssXXX",
-                        Locale.US
-                    ).format(Date())
-
-                    if (isPunchIn) {
-                        val body = JSONObject().apply {
-                            put("employee_id", employeeId)
-                            put(
-                                "work_date",
-                                SimpleDateFormat(
-                                    "yyyy-MM-dd",
-                                    Locale.US
-                                ).format(Date())
+                    for (i in 0 until leadRows.length()) {
+                        val row = leadRows.getJSONObject(i)
+                        result.add(
+                            LeadItem(
+                                id = row.optString("id"),
+                                name = row.optString("customer_name"),
+                                mobile = row.optString("mobile"),
+                                city = row.optString("city"),
+                                loanType = row.optString("loan_type"),
+                                amount = row.optString("loan_amount"),
+                                status = row.optString("status")
                             )
-                            put("check_in", now)
-                            put("check_in_latitude", location.latitude)
-                            put("check_in_longitude", location.longitude)
-                            put("check_in_accuracy_meters", location.accuracy.toDouble())
-                            put("check_in_location_verified", true)
-                            put("check_in_selfie_path", selfiePath)
-                        }
-
-                        apiRequest(
-                            "/rest/v1/attendance",
-                            "POST",
-                            body
-                        )
-
-                    } else {
-                        if (attendanceId.isBlank()) {
-                            throw Exception("Attendance record not found. Refresh attendance.")
-                        }
-
-                        val body = JSONObject().apply {
-                            put("check_out", now)
-                            put("check_out_latitude", location.latitude)
-                            put("check_out_longitude", location.longitude)
-                            put("check_out_accuracy_meters", location.accuracy.toDouble())
-                            put("check_out_location_verified", true)
-                            put("check_out_selfie_path", selfiePath)
-                        }
-
-                        apiRequest(
-                            "/rest/v1/attendance?id=eq.$attendanceId",
-                            "PATCH",
-                            body
                         )
                     }
 
-                    runOnUiThread {
-                        selfieBitmap = null
-
-                        if (::selfieText.isInitialized) {
-                            selfieText.text = "Selfie not captured."
-                        }
-
-                        setStatus(
-                            if (isPunchIn) {
-                                "Punch In saved successfully."
-                            } else {
-                                "Punch Out saved successfully."
-                            }
-                        )
-
-                        loadAttendance()
-                    }
-
-                } catch (e: Exception) {
-                    setStatus("Attendance error: ${e.message}")
-                }
-            }
-        }
-    }
-
-    // ---------------------------------------------------------
-    // AUTO DIALER
-    // ---------------------------------------------------------
-
-    private fun showDialerScreen() {
-        pageContainer.removeAllViews()
-
-        addText(pageContainer, "AUTO DIALER", 22f, true)
-
-        leadText = addText(
-            pageContainer,
-            "Load assigned leads to start."
-        )
-
-        addButton(pageContainer, "LOAD MY ASSIGNED LEADS") {
-            loadAssignedLeads()
-        }
-
-        divider(pageContainer)
-
-        addText(pageContainer, "SIM SELECTION", 18f, true)
-
-        simSpinner = Spinner(this)
-        pageContainer.addView(simSpinner)
-
-        loadSimOptions()
-
-        addButton(pageContainer, "CALL CUSTOMER") {
-            makeCustomerCall()
-        }
-
-        divider(pageContainer)
-
-        addText(pageContainer, "CALL DISPOSITION", 18f, true)
-
-        val dispositions = arrayOf(
-            "Interested",
-            "Not Interested",
-            "No Answer",
-            "Busy",
-            "Switched Off",
-            "Call Back",
-            "Wrong Number",
-            "Not Eligible",
-            "Documents Required"
-        )
-
-        dispositionSpinner = Spinner(this)
-
-        dispositionSpinner.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            dispositions
-        )
-
-        pageContainer.addView(dispositionSpinner)
-
-        remarksInput = addInput(
-            pageContainer,
-            "Call remarks / follow-up details"
-        )
-
-        addButton(pageContainer, "SAVE CALL DISPOSITION") {
-            saveCallDisposition()
-        }
-
-        addButton(pageContainer, "NEXT LEAD") {
-            loadAssignedLeads()
-        }
-    }
-
-    private fun loadAssignedLeads() {
-        setStatus("Loading assigned leads...")
-
-        executor.execute {
-            try {
-                val assignments = apiGetArray(
-                    "/rest/v1/lead_assignments" +
-                        "?select=lead_id" +
-                        "&employee_id=eq.$employeeId" +
-                        "&is_active=eq.true",
-                    accessToken
-                )
-
-                if (assignments.length() == 0) {
-                    throw Exception("No active leads assigned.")
+                    result
                 }
 
-                val ids = mutableListOf<String>()
+                leads = loaded
 
-                for (i in 0 until assignments.length()) {
-                    val id = assignments.getJSONObject(i)
-                        .optString("lead_id")
-
-                    if (id.isNotBlank()) ids.add(id)
+                if (selectedLead == null && loaded.isNotEmpty()) {
+                    selectedLead = loaded.first()
                 }
 
-                if (ids.isEmpty()) {
-                    throw Exception("No assigned lead IDs found.")
-                }
-
-                val idFilter = ids.joinToString(",") { encode(it) }
-
-                val leads = apiGetArray(
-                    "/rest/v1/leads" +
-                        "?select=id,customer_name,mobile,city,loan_type,loan_amount,status" +
-                        "&id=in.($idFilter)",
-                    accessToken
-                )
-
-                if (leads.length() == 0) {
-                    throw Exception("No accessible leads found.")
-                }
-
-                val lead = leads.getJSONObject(0)
-
-                currentLeadId = lead.optString("id")
-                currentLeadMobile = lead.optString("mobile")
-
-                val display = buildString {
-                    append("Customer: ${lead.optString("customer_name")}")
-                    append("\nMobile: $currentLeadMobile")
-                    append("\nCity: ${lead.optString("city")}")
-                    append("\nLoan Type: ${lead.optString("loan_type")}")
-                    append("\nLoan Amount: ${lead.optString("loan_amount")}")
-                    append("\nStatus: ${lead.optString("status")}")
-                }
-
-                runOnUiThread {
-                    leadText.text = display
-                    setStatus("Lead loaded.")
+                if (loaded.isEmpty()) {
+                    message = "No active leads assigned."
                 }
 
             } catch (e: Exception) {
-                setStatus("Lead error: ${e.message}")
+                message = "Lead error: ${e.message}"
             }
         }
     }
 
     // ---------------------------------------------------------
-    // SIM SELECTION AND CALLING
+    // SIM AND CALLING
     // ---------------------------------------------------------
 
     private fun loadSimOptions() {
         try {
             val telecom = getSystemService(TELECOM_SERVICE) as TelecomManager
-
             simAccounts = telecom.callCapablePhoneAccounts
 
-            val labels = mutableListOf<String>()
-            labels.add("Default SIM")
+            val labels = mutableListOf("Default SIM")
 
             simAccounts.forEachIndexed { index, account ->
                 val label = telecom.getPhoneAccount(account)
                     ?.label
                     ?.toString()
                     ?: "SIM ${index + 1}"
-
                 labels.add(label)
             }
 
-            simSpinner.adapter = ArrayAdapter(
-                this,
-                android.R.layout.simple_spinner_dropdown_item,
-                labels
-            )
-
-            simSpinner.onItemSelectedListener =
-                object : AdapterView.OnItemSelectedListener {
-
-                    override fun onNothingSelected(
-                        parent: AdapterView<*>?
-                    ) {
-                        selectedSim = null
-                    }
-
-                    override fun onItemSelected(
-                        parent: AdapterView<*>?,
-                        view: View?,
-                        position: Int,
-                        id: Long
-                    ) {
-                        selectedSim = if (position == 0) {
-                            null
-                        } else {
-                            simAccounts.getOrNull(position - 1)
-                        }
-                    }
-                }
+            simLabels = labels
+            if (selectedSimIndex >= labels.size) selectedSimIndex = 0
 
         } catch (e: Exception) {
-            setStatus("SIM selection unavailable: ${e.message}")
+            simLabels = listOf("Default SIM")
+            selectedSimIndex = 0
+            message = "SIM selection unavailable: ${e.message}"
         }
     }
 
     private fun makeCustomerCall() {
-        if (currentLeadMobile.isBlank()) {
-            setStatus("Pehle assigned lead load karein.")
+        val lead = selectedLead
+
+        if (lead == null || lead.mobile.isBlank()) {
+            message = "Pehle Leads tab se customer select karein."
             return
         }
 
-        if (checkSelfPermission(Manifest.permission.CALL_PHONE) !=
-            PackageManager.PERMISSION_GRANTED
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.CALL_PHONE
+            ) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(
                 arrayOf(Manifest.permission.CALL_PHONE),
-                REQ_CALL
+                103
             )
             return
         }
@@ -1258,7 +2023,13 @@ class MainActivity : Activity() {
             val telecom = getSystemService(TELECOM_SERVICE) as TelecomManager
             val extras = Bundle()
 
-            selectedSim?.let {
+            val account = if (selectedSimIndex > 0) {
+                simAccounts.getOrNull(selectedSimIndex - 1)
+            } else {
+                null
+            }
+
+            account?.let {
                 extras.putParcelable(
                     TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE,
                     it
@@ -1266,69 +2037,94 @@ class MainActivity : Activity() {
             }
 
             telecom.placeCall(
-                Uri.parse("tel:${currentLeadMobile.trim()}"),
+                Uri.parse("tel:${lead.mobile.trim()}"),
                 extras
             )
 
-            setStatus("Calling $currentLeadMobile")
+            message = "Calling ${lead.name} (${lead.mobile})"
 
         } catch (e: Exception) {
-            setStatus("Call error: ${e.message}")
+            message = "Call error: ${e.message}"
         }
     }
 
     // ---------------------------------------------------------
-    // CALL DISPOSITION
+    // CALL DISPOSITION AND CALL LOGS
     // ---------------------------------------------------------
 
     private fun saveCallDisposition() {
-        if (currentLeadId.isBlank()) {
-            setStatus("Pehle lead load karein.")
+        val lead = selectedLead
+
+        if (lead == null) {
+            message = "Pehle customer select karein."
             return
         }
 
-        val disposition = dispositionSpinner.selectedItem
-            ?.toString()
-            .orEmpty()
-
-        val remarks = remarksInput.text.toString().trim()
-
-        executor.execute {
+        lifecycleScope.launch {
             try {
-                val body = JSONObject().apply {
-                    put("lead_id", currentLeadId)
-                    put("employee_id", employeeId)
-                    put("call_status", disposition)
-                    put("remarks", remarks)
-                    put("duration_seconds", 0)
-                    put(
-                        "called_at",
-                        SimpleDateFormat(
-                            "yyyy-MM-dd'T'HH:mm:ssXXX",
-                            Locale.US
-                        ).format(Date())
+                withContext(Dispatchers.IO) {
+                    val body = JSONObject().apply {
+                        put("lead_id", lead.id)
+                        put("employee_id", employeeId)
+                        put("call_status", disposition)
+                        put("remarks", remarks.trim())
+                        put("duration_seconds", 0)
+                        put("called_at", dateTimeNow)
+                    }
+
+                    apiRequest(
+                        "/rest/v1/call_logs",
+                        "POST",
+                        body
                     )
                 }
 
-                apiRequest(
-                    "/rest/v1/call_logs",
-                    "POST",
-                    body
-                )
-
-                runOnUiThread {
-                    remarksInput.setText("")
-                    setStatus("Call disposition saved.")
-                }
+                remarks = ""
+                message = "Call disposition saved."
+                loadCallLogs()
 
             } catch (e: Exception) {
-                setStatus("Call log error: ${e.message}")
+                message = "Call log error: ${e.message}"
+            }
+        }
+    }
+
+    private fun loadCallLogs() {
+        if (employeeId.isBlank()) return
+
+        lifecycleScope.launch {
+            try {
+                val rows = withContext(Dispatchers.IO) {
+                    apiGetArray(
+                        "/rest/v1/call_logs" +
+                            "?select=id,lead_id,call_status,remarks,duration_seconds,called_at" +
+                            "&employee_id=eq.${encode(employeeId)}" +
+                            "&order=called_at.desc" +
+                            "&limit=500",
+                        accessToken
+                    )
+                }
+
+                callLogs = rows
+                callCount = rows.length()
+
+                var callbacks = 0
+                for (i in 0 until rows.length()) {
+                    val item = rows.optJSONObject(i) ?: continue
+                    if (item.optString("call_status").equals("Call Back", true)) {
+                        callbacks++
+                    }
+                }
+                todayCallBackCount = callbacks
+
+            } catch (e: Exception) {
+                message = "Call history error: ${e.message}"
             }
         }
     }
 
     // ---------------------------------------------------------
-    // SUPABASE HTTP REQUESTS
+    // SUPABASE HTTP
     // ---------------------------------------------------------
 
     private fun apiRequest(
@@ -1337,9 +2133,8 @@ class MainActivity : Activity() {
         body: JSONObject? = null,
         token: String = accessToken
     ): String {
-        val connection = URL(
-            supabaseUrl + path
-        ).openConnection() as HttpURLConnection
+        val connection = URL(supabaseUrl + path)
+            .openConnection() as HttpURLConnection
 
         try {
             connection.requestMethod = method
@@ -1355,31 +2150,18 @@ class MainActivity : Activity() {
                 )
             }
 
-            connection.setRequestProperty(
-                "Content-Type",
-                "application/json"
-            )
-
-            connection.setRequestProperty(
-                "Accept",
-                "application/json"
-            )
-
-            connection.setRequestProperty(
-                "Prefer",
-                "return=representation"
-            )
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Prefer", "return=representation")
 
             if (body != null) {
                 connection.doOutput = true
-
                 connection.outputStream.use {
                     it.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
             }
 
             val code = connection.responseCode
-
             val stream = if (code in 200..299) {
                 connection.inputStream
             } else {
@@ -1402,86 +2184,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun apiGetArray(
-        path: String,
-        token: String
-    ): JSONArray {
-        val response = apiRequest(
-            path,
-            "GET",
-            null,
-            token
+    private fun apiGetArray(path: String, token: String): JSONArray {
+        return JSONArray(
+            apiRequest(path, "GET", null, token)
         )
-
-        return JSONArray(response)
     }
 
     private fun encode(value: String): String {
         return URLEncoder.encode(value, "UTF-8")
-    }
-
-    // ---------------------------------------------------------
-    // CAMERA RESULT AND PERMISSIONS
-    // ---------------------------------------------------------
-
-    @Deprecated("Deprecated by Android")
-    override fun onActivityResult(
-        requestCode: Int,
-        resultCode: Int,
-        data: Intent?
-    ) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        if (requestCode == REQ_CAMERA) {
-            if (resultCode == Activity.RESULT_OK) {
-                captureCameraResult(data)
-            } else {
-                selfieBitmap = null
-
-                if (::selfieText.isInitialized) {
-                    selfieText.text = "Selfie not captured."
-                }
-
-                setStatus("Camera cancelled.")
-            }
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(
-            requestCode,
-            permissions,
-            grantResults
-        )
-
-        when (requestCode) {
-            REQ_LOCATION -> {
-                if (
-                    grantResults.isNotEmpty() &&
-                    grantResults.any {
-                        it == PackageManager.PERMISSION_GRANTED
-                    }
-                ) {
-                    setStatus("Location permission granted. Tap the location button again.")
-                } else {
-                    setStatus("Location permission is required.")
-                }
-            }
-
-            REQ_CALL -> {
-                if (
-                    grantResults.isNotEmpty() &&
-                    grantResults[0] == PackageManager.PERMISSION_GRANTED
-                ) {
-                    setStatus("Phone permission granted. Tap Call Customer again.")
-                } else {
-                    setStatus("Phone permission denied.")
-                }
-            }
-        }
     }
 }
