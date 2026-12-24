@@ -1,12 +1,7 @@
-
 package com.primemoneyloan.employee
 
-import androidx.activity.compose.setContent
-import androidx.lifecycle.lifecycleScope
-import androidx.compose.material3.ExperimentalMaterial3Api
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.location.Location
@@ -16,11 +11,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.telecom.TelecomManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,6 +31,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,37 +49,43 @@ import java.util.concurrent.Executors
 @OptIn(ExperimentalMaterial3Api::class)
 class MainActivity : ComponentActivity() {
 
-private val Navy = Color(0xFF10233F)
-private val NavyLight = Color(0xFF193B60)
-private val Teal = Color(0xFF13A89E)
-private val ScreenBg = Color(0xFFF3F6FA)
-private val TextDark = Color(0xFF172B45)
-private val Muted = Color(0xFF748399)
-private val White = Color.White
-private val Orange = Color(0xFFF59E0B)
-private val Red = Color(0xFFDC4C4C)
-private val Green = Color(0xFF15966D)
+    // ---------------------------------------------------------
+    // COLORS
+    // ---------------------------------------------------------
 
-private enum class AppPage(val label: String) {
-    HOME("Home"),
-    LEADS("Leads"),
-    FOLLOWUPS("Follow-ups"),
-    DIALER("Dialer"),
-    PERFORMANCE("Performance"),
-    PROFILE("Profile")
-}
+    private val Navy = Color(0xFF10233F)
+    private val NavyLight = Color(0xFF193B60)
+    private val Teal = Color(0xFF13A89E)
+    private val ScreenBg = Color(0xFFF3F6FA)
+    private val TextDark = Color(0xFF172B45)
+    private val Muted = Color(0xFF748399)
+    private val White = Color.White
+    private val Orange = Color(0xFFF59E0B)
+    private val Red = Color(0xFFDC4C4C)
+    private val Green = Color(0xFF15966D)
 
-private data class LeadItem(
-    val id: String,
-    val name: String,
-    val mobile: String,
-    val city: String,
-    val loanType: String,
-    val amount: String,
-    val status: String
-)
+    private enum class AppPage(val label: String) {
+        HOME("Home"),
+        LEADS("Leads"),
+        FOLLOWUPS("Follow-ups"),
+        DIALER("Dialer"),
+        PERFORMANCE("Performance"),
+        PROFILE("Profile")
+    }
 
-class MainActivity : ComponentActivity() {
+    private data class LeadItem(
+        val id: String,
+        val name: String,
+        val mobile: String,
+        val city: String,
+        val loanType: String,
+        val amount: String,
+        val status: String
+    )
+
+    // ---------------------------------------------------------
+    // APP VARIABLES
+    // ---------------------------------------------------------
 
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -129,10 +128,14 @@ class MainActivity : ComponentActivity() {
     private var disposition by mutableStateOf("Interested")
     private var remarks by mutableStateOf("")
 
-    private var callLogs by mutableStateOf<JSONArray>(JSONArray())
+    private var callLogs by mutableStateOf(JSONArray())
     private var selectedSimIndex by mutableIntStateOf(0)
-    private var simAccounts by mutableStateOf<List<android.telecom.PhoneAccountHandle>>(emptyList())
-    private var simLabels by mutableStateOf<List<String>>(listOf("Default SIM"))
+
+    private var simAccounts by mutableStateOf(
+        emptyList<android.telecom.PhoneAccountHandle>()
+    )
+
+    private var simLabels by mutableStateOf(listOf("Default SIM"))
 
     private var callCount by mutableIntStateOf(0)
     private var todayCallBackCount by mutableIntStateOf(0)
@@ -144,7 +147,14 @@ class MainActivity : ComponentActivity() {
         get() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     private val dateTimeNow: String
-        get() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date())
+        get() = SimpleDateFormat(
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            Locale.US
+        ).format(Date())
+
+    // ---------------------------------------------------------
+    // ACTIVITY
+    // ---------------------------------------------------------
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -154,7 +164,7 @@ class MainActivity : ComponentActivity() {
         employeeName = prefs.getString("employee_name", "").orEmpty()
 
         if (supabaseUrl.isBlank() || supabaseKey.isBlank()) {
-            message = "SUPABASE_URL ya SUPABASE_ANON_KEY missing hai. Build environment check karein."
+            message = "SUPABASE_URL ya SUPABASE_ANON_KEY missing hai."
         } else if (accessToken.isNotBlank() && employeeId.isNotBlank()) {
             verifySavedSession()
         }
@@ -231,11 +241,7 @@ class MainActivity : ComponentActivity() {
                     fontWeight = FontWeight.Bold
                 )
 
-                Text(
-                    "Employee Portal",
-                    color = Muted,
-                    fontSize = 15.sp
-                )
+                Text("Employee Portal", color = Muted)
 
                 OutlinedTextField(
                     value = email,
@@ -267,7 +273,9 @@ class MainActivity : ComponentActivity() {
                         .fillMaxWidth()
                         .height(54.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Navy)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Navy
+                    )
                 ) {
                     if (busy) {
                         CircularProgressIndicator(
@@ -315,9 +323,11 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     actions = {
-                        IconButton(onClick = {
-                            message = "You are online in the employee app."
-                        }) {
+                        IconButton(
+                            onClick = {
+                                message = "You are online in the employee app."
+                            }
+                        ) {
                             Icon(
                                 Icons.Default.Notifications,
                                 contentDescription = "Notifications",
@@ -350,6 +360,7 @@ class MainActivity : ComponentActivity() {
                             onClick = {
                                 currentPage = page
                                 message = ""
+
                                 when (page) {
                                     AppPage.LEADS -> loadAssignedLeads()
                                     AppPage.FOLLOWUPS -> loadCallLogs()
@@ -426,6 +437,7 @@ class MainActivity : ComponentActivity() {
                 color = Navy,
                 fontSize = 12.sp
             )
+
             IconButton(
                 onClick = onClose,
                 modifier = Modifier.size(28.dp)
@@ -441,20 +453,14 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PageHeading(title: String, subtitle: String) {
-        Column(
-            modifier = Modifier.padding(bottom = 14.dp)
-        ) {
+        Column(modifier = Modifier.padding(bottom = 14.dp)) {
             Text(
                 title,
                 fontSize = 23.sp,
                 color = Navy,
                 fontWeight = FontWeight.Bold
             )
-            Text(
-                subtitle,
-                fontSize = 13.sp,
-                color = Muted
-            )
+            Text(subtitle, fontSize = 13.sp, color = Muted)
         }
     }
 
@@ -496,10 +502,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SecondaryButton(
-        text: String,
-        onClick: () -> Unit
-    ) {
+    private fun SecondaryButton(text: String, onClick: () -> Unit) {
         OutlinedButton(
             onClick = onClick,
             modifier = Modifier
@@ -565,9 +568,7 @@ class MainActivity : ComponentActivity() {
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = Navy)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(19.dp)
-                    ) {
+                    Column(modifier = Modifier.padding(19.dp)) {
                         Text(
                             "TODAY'S ATTENDANCE",
                             color = Color(0xFFB8CDE1),
@@ -598,6 +599,7 @@ class MainActivity : ComponentActivity() {
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+
                             Column {
                                 Text("Punch Out", color = Color(0xFFB8CDE1), fontSize = 12.sp)
                                 Text(
@@ -648,6 +650,7 @@ class MainActivity : ComponentActivity() {
                             Icons.Default.People
                         )
                     }
+
                     Box(Modifier.weight(1f)) {
                         StatCard(
                             "Calls logged today",
@@ -660,20 +663,19 @@ class MainActivity : ComponentActivity() {
 
             item {
                 AppCard {
-                    Text(
-                        "WORKING LOCATION",
-                        color = Navy,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("WORKING LOCATION", color = Navy, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(7.dp))
                     Text(workLocationStatus, color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
+
                     PrimaryButton("REGISTER WORK LOCATION") {
                         registerWorkingLocation()
                     }
+
                     SecondaryButton("REFRESH LOCATION STATUS") {
                         loadWorkingLocation()
                     }
+
                     SecondaryButton("CHECK CURRENT GPS") {
                         checkCurrentLocation()
                     }
@@ -682,12 +684,9 @@ class MainActivity : ComponentActivity() {
 
             item {
                 AppCard {
-                    Text(
-                        "LIVE SELFIE VERIFICATION",
-                        color = Navy,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("LIVE SELFIE VERIFICATION", color = Navy, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(7.dp))
+
                     Text(
                         if (selfieBitmap != null) {
                             "Selfie captured. Ready for attendance verification."
@@ -697,7 +696,9 @@ class MainActivity : ComponentActivity() {
                         color = Muted,
                         fontSize = 13.sp
                     )
+
                     Spacer(Modifier.height(12.dp))
+
                     PrimaryButton("OPEN CAMERA — TAKE SELFIE") {
                         requestCameraAndCapture()
                     }
@@ -706,20 +707,19 @@ class MainActivity : ComponentActivity() {
 
             item {
                 AppCard {
-                    Text(
-                        "QUICK ACTIONS",
-                        color = Navy,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("QUICK ACTIONS", color = Navy, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
+
                     SecondaryButton("VIEW MY LEADS") {
                         currentPage = AppPage.LEADS
                         loadAssignedLeads()
                     }
+
                     SecondaryButton("OPEN SMART DIALER") {
                         currentPage = AppPage.DIALER
                         loadSimOptions()
                     }
+
                     SecondaryButton("VIEW FOLLOW-UPS") {
                         currentPage = AppPage.FOLLOWUPS
                         loadCallLogs()
@@ -774,6 +774,7 @@ class MainActivity : ComponentActivity() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("${filtered.size} leads loaded", color = Muted, fontSize = 12.sp)
+
                 TextButton(onClick = { loadAssignedLeads() }) {
                     Text("Refresh")
                 }
@@ -797,24 +798,35 @@ class MainActivity : ComponentActivity() {
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 17.sp
                             )
+
                             Spacer(Modifier.height(5.dp))
-                            Text(lead.mobile, color = Teal, fontWeight = FontWeight.SemiBold)
+
+                            Text(
+                                lead.mobile,
+                                color = Teal,
+                                fontWeight = FontWeight.SemiBold
+                            )
+
                             Text(
                                 "${lead.city} • ${lead.loanType}",
                                 color = Muted,
                                 fontSize = 12.sp
                             )
+
                             Text(
                                 "Loan amount: ${lead.amount.ifBlank { "Not specified" }}",
                                 color = TextDark,
                                 fontSize = 13.sp
                             )
+
                             Text(
                                 "Status: ${lead.status}",
                                 color = Muted,
                                 fontSize = 12.sp
                             )
+
                             Spacer(Modifier.height(9.dp))
+
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = {
@@ -823,12 +835,15 @@ class MainActivity : ComponentActivity() {
                                         loadSimOptions()
                                     },
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Navy)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Navy
+                                    )
                                 ) {
                                     Icon(Icons.Default.Call, null)
                                     Spacer(Modifier.width(5.dp))
                                     Text("Call")
                                 }
+
                                 OutlinedButton(
                                     onClick = { selectedLead = lead },
                                     modifier = Modifier.weight(1f)
@@ -851,12 +866,15 @@ class MainActivity : ComponentActivity() {
     private fun FollowUpsScreen() {
         val callbacks = remember(callLogs) {
             val result = mutableListOf<JSONObject>()
+
             for (i in 0 until callLogs.length()) {
                 val item = callLogs.optJSONObject(i) ?: continue
+
                 if (item.optString("call_status").equals("Call Back", true)) {
                     result.add(item)
                 }
             }
+
             result
         }
 
@@ -868,17 +886,16 @@ class MainActivity : ComponentActivity() {
             PageHeading("Follow-ups", "Customers marked for a callback")
 
             AppCard {
-                Text(
-                    "Callback records",
-                    color = Navy,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("Callback records", color = Navy, fontWeight = FontWeight.Bold)
+
                 Text(
                     "${callbacks.size} callback dispositions found in your call logs.",
                     color = Muted,
                     fontSize = 13.sp
                 )
+
                 Spacer(Modifier.height(10.dp))
+
                 SecondaryButton("REFRESH CALL LOGS") {
                     loadCallLogs()
                 }
@@ -900,15 +917,18 @@ class MainActivity : ComponentActivity() {
                                 color = Orange,
                                 fontWeight = FontWeight.Bold
                             )
+
                             Text(
                                 item.optString("remarks").ifBlank { "No remarks" },
                                 color = TextDark
                             )
+
                             Text(
                                 "Called at: ${item.optString("called_at")}",
                                 color = Muted,
                                 fontSize = 11.sp
                             )
+
                             Text(
                                 "Lead ID: ${item.optString("lead_id")}",
                                 color = Muted,
@@ -928,6 +948,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun DialerScreen() {
         var expanded by remember { mutableStateOf(false) }
+
         val dispositions = listOf(
             "Interested",
             "Not Interested",
@@ -952,22 +973,28 @@ class MainActivity : ComponentActivity() {
             item {
                 AppCard {
                     Text("CURRENT CUSTOMER", color = Muted, fontSize = 11.sp)
+
                     Spacer(Modifier.height(8.dp))
+
                     Text(
                         selectedLead?.name ?: "No customer selected",
                         color = Navy,
                         fontWeight = FontWeight.Bold,
                         fontSize = 19.sp
                     )
+
                     Text(
                         selectedLead?.mobile ?: "Load a lead to begin",
                         color = Teal,
                         fontSize = 15.sp
                     )
+
                     Spacer(Modifier.height(10.dp))
+
                     PrimaryButton("LOAD MY ASSIGNED LEADS") {
                         loadAssignedLeads()
                     }
+
                     if (leads.isNotEmpty()) {
                         Text(
                             "Select a customer from the Leads tab.",
@@ -980,11 +1007,7 @@ class MainActivity : ComponentActivity() {
 
             item {
                 AppCard {
-                    Text(
-                        "SIM SELECTION",
-                        color = Navy,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("SIM SELECTION", color = Navy, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
 
                     ExposedDropdownMenuBox(
@@ -1002,6 +1025,7 @@ class MainActivity : ComponentActivity() {
                                 ExposedDropdownMenuDefaults.TrailingIcon(expanded)
                             }
                         )
+
                         ExposedDropdownMenu(
                             expanded = expanded,
                             onDismissRequest = { expanded = false }
@@ -1019,6 +1043,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     Spacer(Modifier.height(10.dp))
+
                     PrimaryButton("CALL CUSTOMER") {
                         makeCustomerCall()
                     }
@@ -1027,14 +1052,12 @@ class MainActivity : ComponentActivity() {
 
             item {
                 AppCard {
-                    Text(
-                        "CALL DISPOSITION",
-                        color = Navy,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("CALL DISPOSITION", color = Navy, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
 
-                    var dispositionExpanded by remember { mutableStateOf(false) }
+                    var dispositionExpanded by remember {
+                        mutableStateOf(false)
+                    }
 
                     ExposedDropdownMenuBox(
                         expanded = dispositionExpanded,
@@ -1055,6 +1078,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         )
+
                         ExposedDropdownMenu(
                             expanded = dispositionExpanded,
                             onDismissRequest = {
@@ -1084,6 +1108,7 @@ class MainActivity : ComponentActivity() {
                     )
 
                     Spacer(Modifier.height(10.dp))
+
                     PrimaryButton("SAVE CALL DISPOSITION") {
                         saveCallDisposition()
                     }
@@ -1097,14 +1122,10 @@ class MainActivity : ComponentActivity() {
                         color = Navy,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        "Today's saved call records: $callCount",
-                        color = Muted
-                    )
-                    Text(
-                        "Callback records: $todayCallBackCount",
-                        color = Muted
-                    )
+
+                    Text("Today's saved call records: $callCount", color = Muted)
+                    Text("Callback records: $todayCallBackCount", color = Muted)
+
                     SecondaryButton("REFRESH CALL HISTORY") {
                         loadCallLogs()
                     }
@@ -1134,6 +1155,7 @@ class MainActivity : ComponentActivity() {
                         Icons.Default.Call
                     )
                 }
+
                 Box(Modifier.weight(1f)) {
                     StatCard(
                         "Callback records",
@@ -1146,18 +1168,18 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(14.dp))
 
             AppCard {
-                Text(
-                    "Performance data",
-                    color = Navy,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("Performance data", color = Navy, fontWeight = FontWeight.Bold)
+
                 Spacer(Modifier.height(7.dp))
+
                 Text(
                     "This screen currently displays call-log totals available to your employee account. Login, disbursement, revenue and target figures will be connected after their database tables and columns are confirmed.",
                     color = Muted,
                     fontSize = 13.sp
                 )
+
                 Spacer(Modifier.height(12.dp))
+
                 PrimaryButton("REFRESH PERFORMANCE") {
                     loadCallLogs()
                 }
@@ -1193,10 +1215,20 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.size(35.dp)
                     )
                 }
+
                 Spacer(Modifier.height(12.dp))
-                Text(employeeName, color = Navy, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+                Text(
+                    employeeName,
+                    color = Navy,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
                 Text("Employee", color = Teal, fontWeight = FontWeight.SemiBold)
+
                 Spacer(Modifier.height(8.dp))
+
                 Text("Employee ID", color = Muted, fontSize = 11.sp)
                 Text(employeeId, color = TextDark, fontSize = 12.sp)
             }
@@ -1204,7 +1236,11 @@ class MainActivity : ComponentActivity() {
             AppCard {
                 Text("ACCOUNT", color = Navy, fontWeight = FontWeight.Bold)
                 Text("Company: Prime Money Loan", color = TextDark)
-                Text("Login: Supabase authenticated employee", color = Muted, fontSize = 12.sp)
+                Text(
+                    "Login: Supabase authenticated employee",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
             }
 
             AppCard {
@@ -1242,13 +1278,11 @@ class MainActivity : ComponentActivity() {
                 tint = Muted,
                 modifier = Modifier.size(45.dp)
             )
+
             Spacer(Modifier.height(10.dp))
+
             Text(title, color = Navy, fontWeight = FontWeight.Bold)
-            Text(
-                subtitle,
-                color = Muted,
-                fontSize = 12.sp
-            )
+            Text(subtitle, color = Muted, fontSize = 12.sp)
         }
     }
 
@@ -1257,9 +1291,7 @@ class MainActivity : ComponentActivity() {
     // ---------------------------------------------------------
 
     private fun verifySavedSession() {
-        runOnUiThread {
-            busy = true
-        }
+        busy = true
 
         lifecycleScope.launch {
             try {
@@ -1341,10 +1373,11 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val profile = profiles.getJSONObject(0)
-                    val role = profile.optString("role").lowercase()
-                    val active = profile.optBoolean("active", false)
 
-                    if (role != "employee" || !active) {
+                    if (
+                        profile.optString("role").lowercase() != "employee" ||
+                        !profile.optBoolean("active", false)
+                    ) {
                         throw Exception("Only active employees can login.")
                     }
 
@@ -1380,6 +1413,7 @@ class MainActivity : ComponentActivity() {
 
     private fun logout() {
         prefs.edit().clear().apply()
+
         accessToken = ""
         employeeId = ""
         employeeName = ""
@@ -1425,10 +1459,13 @@ class MainActivity : ComponentActivity() {
                     workLocationStatus = "No work location registered."
                     workLocationApproved = false
                     workLocationLocked = false
+                    workLatitude = null
+                    workLongitude = null
                     return@launch
                 }
 
                 val row = rows.getJSONObject(0)
+
                 workLatitude = row.optDouble("latitude")
                 workLongitude = row.optDouble("longitude")
 
@@ -1438,8 +1475,8 @@ class MainActivity : ComponentActivity() {
 
                 workLocationStatus =
                     "Approval: $approval\n" +
-                        "Location lock: ${if (workLocationLocked) "Locked" else "Not locked"}\n" +
-                        "Latitude: $workLatitude\nLongitude: $workLongitude"
+                    "Location lock: ${if (workLocationLocked) "Locked" else "Not locked"}\n" +
+                    "Latitude: $workLatitude\nLongitude: $workLongitude"
 
             } catch (e: Exception) {
                 message = "Location load error: ${e.message}"
@@ -1470,6 +1507,7 @@ class MainActivity : ComponentActivity() {
 
                         if (existing.length() > 0) {
                             val old = existing.getJSONObject(0)
+
                             throw Exception(
                                 "Location already registered. Status: ${old.optString("approval_status")}. Contact Admin for reset."
                             )
@@ -1538,8 +1576,10 @@ class MainActivity : ComponentActivity() {
             val provider = when {
                 manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
                     LocationManager.GPS_PROVIDER
+
                 manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
                     LocationManager.NETWORK_PROVIDER
+
                 else -> null
             }
 
@@ -1551,6 +1591,7 @@ class MainActivity : ComponentActivity() {
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
                     callback(location)
+
                     try {
                         manager.removeUpdates(this)
                     } catch (_: Exception) {
@@ -1587,7 +1628,15 @@ class MainActivity : ComponentActivity() {
         lon2: Double
     ): Double {
         val results = FloatArray(1)
-        Location.distanceBetween(lat1, lon1, lat2, lon2, results)
+
+        Location.distanceBetween(
+            lat1,
+            lon1,
+            lat2,
+            lon2,
+            results
+        )
+
         return results[0].toDouble()
     }
 
@@ -1636,15 +1685,15 @@ class MainActivity : ComponentActivity() {
 
                     message =
                         "GPS accuracy: ${location.accuracy.toInt()} m\n" +
-                            "Distance from work location: ${distance.toInt()} m\n" +
-                            if (
-                                distance <= geofenceMeters &&
-                                location.accuracy <= 100f
-                            ) {
-                                "Inside 100-meter geofence."
-                            } else {
-                                "Outside allowed GPS verification limits."
-                            }
+                        "Distance from work location: ${distance.toInt()} m\n" +
+                        if (
+                            distance <= geofenceMeters &&
+                            location.accuracy <= 100f
+                        ) {
+                            "Inside 100-meter geofence."
+                        } else {
+                            "Outside allowed GPS verification limits."
+                        }
 
                 } catch (e: Exception) {
                     message = e.message ?: "GPS verification failed."
@@ -1671,13 +1720,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        message = "Camera permission granted. Camera capture is available from the device camera app."
-        openCameraCapture()
-    }
-
-    private fun openCameraCapture() {
-        // Camera capture launcher is registered in the Compose screen in the next camera upgrade.
-        message = "Camera capture module will be connected in the next step."
+        message = "Camera permission granted. Camera capture module is not implemented yet."
     }
 
     // ---------------------------------------------------------
@@ -1701,9 +1744,15 @@ class MainActivity : ComponentActivity() {
 
                 if (rows.length() > 0) {
                     val row = rows.getJSONObject(0)
+
                     attendanceId = row.optString("id")
-                    checkInTime = row.optString("check_in").takeUnless { it == "null" }.orEmpty()
-                    checkOutTime = row.optString("check_out").takeUnless { it == "null" }.orEmpty()
+
+                    checkInTime = row.optString("check_in")
+                        .takeUnless { it == "null" }.orEmpty()
+
+                    checkOutTime = row.optString("check_out")
+                        .takeUnless { it == "null" }.orEmpty()
+
                 } else {
                     attendanceId = ""
                     checkInTime = ""
@@ -1776,7 +1825,9 @@ class MainActivity : ComponentActivity() {
                             work.optString("approval_status") != "approved" ||
                             !work.optBoolean("is_locked")
                         ) {
-                            throw Exception("Admin has not approved and locked your working location.")
+                            throw Exception(
+                                "Admin has not approved and locked your working location."
+                            )
                         }
 
                         val distance = distanceMeters(
@@ -1787,11 +1838,15 @@ class MainActivity : ComponentActivity() {
                         )
 
                         if (distance > geofenceMeters) {
-                            throw Exception("Punch rejected. Distance is ${distance.toInt()} m; limit is 100 m.")
+                            throw Exception(
+                                "Punch rejected. Distance is ${distance.toInt()} m; limit is 100 m."
+                            )
                         }
 
                         if (location.accuracy > 100f) {
-                            throw Exception("GPS accuracy is too low. Try again outdoors.")
+                            throw Exception(
+                                "GPS accuracy is too low. Try again outdoors."
+                            )
                         }
 
                         val punchType = if (isPunchIn) "punch_in" else "punch_out"
@@ -1809,11 +1864,17 @@ class MainActivity : ComponentActivity() {
                                 put("check_in_selfie_path", selfiePath)
                             }
 
-                            apiRequest("/rest/v1/attendance", "POST", body)
+                            apiRequest(
+                                "/rest/v1/attendance",
+                                "POST",
+                                body
+                            )
 
                         } else {
                             if (attendanceId.isBlank()) {
-                                throw Exception("Attendance record not found. Refresh attendance.")
+                                throw Exception(
+                                    "Attendance record not found. Refresh attendance."
+                                )
                             }
 
                             val body = JSONObject().apply {
@@ -1834,11 +1895,13 @@ class MainActivity : ComponentActivity() {
                     }
 
                     selfieBitmap = null
+
                     message = if (isPunchIn) {
                         "Punch In saved successfully."
                     } else {
                         "Punch Out saved successfully."
                     }
+
                     loadAttendance()
 
                 } catch (e: Exception) {
@@ -1849,12 +1912,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun uploadSelfie(bitmap: Bitmap, punchType: String): String {
-        val date = dateToday
         val timestamp = System.currentTimeMillis()
-        val path = "$employeeId/$date/${punchType}_$timestamp.jpg"
+
+        val path = "$employeeId/$dateToday/${punchType}_$timestamp.jpg"
 
         val output = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
+
         val bytes = output.toByteArray()
 
         val encodedPath = path.split("/")
@@ -1869,23 +1933,29 @@ class MainActivity : ComponentActivity() {
             connection.connectTimeout = 30000
             connection.readTimeout = 30000
             connection.doOutput = true
+
             connection.setRequestProperty("apikey", supabaseKey)
             connection.setRequestProperty("Authorization", "Bearer $accessToken")
             connection.setRequestProperty("Content-Type", "image/jpeg")
             connection.setRequestProperty("x-upsert", "false")
 
-            connection.outputStream.use { it.write(bytes) }
+            connection.outputStream.use {
+                it.write(bytes)
+            }
 
             val code = connection.responseCode
+
             if (code !in 200..299) {
                 val error = connection.errorStream
                     ?.bufferedReader()
                     ?.use { it.readText() }
                     .orEmpty()
+
                 throw Exception("Selfie upload failed ($code): $error")
             }
 
             return path
+
         } finally {
             connection.disconnect()
         }
@@ -1914,16 +1984,23 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val ids = mutableListOf<String>()
+
                     for (i in 0 until assignments.length()) {
-                        val id = assignments.getJSONObject(i).optString("lead_id")
-                        if (id.isNotBlank()) ids.add(id)
+                        val id = assignments.getJSONObject(i)
+                            .optString("lead_id")
+
+                        if (id.isNotBlank()) {
+                            ids.add(id)
+                        }
                     }
 
                     if (ids.isEmpty()) {
                         return@withContext emptyList()
                     }
 
-                    val idFilter = ids.joinToString(",") { encode(it) }
+                    val idFilter = ids.joinToString(",") {
+                        encode(it)
+                    }
 
                     val leadRows = apiGetArray(
                         "/rest/v1/leads" +
@@ -1937,6 +2014,7 @@ class MainActivity : ComponentActivity() {
 
                     for (i in 0 until leadRows.length()) {
                         val row = leadRows.getJSONObject(i)
+
                         result.add(
                             LeadItem(
                                 id = row.optString("id"),
@@ -1976,6 +2054,7 @@ class MainActivity : ComponentActivity() {
     private fun loadSimOptions() {
         try {
             val telecom = getSystemService(TELECOM_SERVICE) as TelecomManager
+
             simAccounts = telecom.callCapablePhoneAccounts
 
             val labels = mutableListOf("Default SIM")
@@ -1985,11 +2064,15 @@ class MainActivity : ComponentActivity() {
                     ?.label
                     ?.toString()
                     ?: "SIM ${index + 1}"
+
                 labels.add(label)
             }
 
             simLabels = labels
-            if (selectedSimIndex >= labels.size) selectedSimIndex = 0
+
+            if (selectedSimIndex >= labels.size) {
+                selectedSimIndex = 0
+            }
 
         } catch (e: Exception) {
             simLabels = listOf("Default SIM")
@@ -2109,12 +2192,18 @@ class MainActivity : ComponentActivity() {
                 callCount = rows.length()
 
                 var callbacks = 0
+
                 for (i in 0 until rows.length()) {
                     val item = rows.optJSONObject(i) ?: continue
-                    if (item.optString("call_status").equals("Call Back", true)) {
+
+                    if (
+                        item.optString("call_status")
+                            .equals("Call Back", true)
+                    ) {
                         callbacks++
                     }
                 }
+
                 todayCallBackCount = callbacks
 
             } catch (e: Exception) {
@@ -2150,18 +2239,31 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Prefer", "return=representation")
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json"
+            )
+
+            connection.setRequestProperty(
+                "Accept",
+                "application/json"
+            )
+
+            connection.setRequestProperty(
+                "Prefer",
+                "return=representation"
+            )
 
             if (body != null) {
                 connection.doOutput = true
+
                 connection.outputStream.use {
                     it.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
             }
 
             val code = connection.responseCode
+
             val stream = if (code in 200..299) {
                 connection.inputStream
             } else {
