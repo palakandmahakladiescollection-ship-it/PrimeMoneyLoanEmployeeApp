@@ -5,7 +5,6 @@ import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
 import android.view.Gravity
-import android.view.View
 import android.widget.*
 import android.app.AlertDialog
 import org.json.JSONObject
@@ -134,8 +133,7 @@ class MainActivity : Activity() {
         ) as JSONObject
 
         val accessToken = authResponse.getString("access_token")
-        val userId =
-            authResponse.getJSONObject("user").getString("id")
+        val userId = authResponse.getJSONObject("user").getString("id")
 
         val profileUrl =
             "$supabaseUrl/rest/v1/profiles?id=eq.$userId&select=id,full_name,role,active"
@@ -158,9 +156,7 @@ class MainActivity : Activity() {
         }
 
         if (!employee.optBoolean("active", false)) {
-            throw Exception(
-                "Your account is inactive. Contact Admin."
-            )
+            throw Exception("Your account is inactive. Contact Admin.")
         }
 
         employee.put("access_token", accessToken)
@@ -183,10 +179,7 @@ class MainActivity : Activity() {
             connection.readTimeout = 15000
 
             connection.setRequestProperty("apikey", supabaseKey)
-            connection.setRequestProperty(
-                "Accept",
-                "application/json"
-            )
+            connection.setRequestProperty("Accept", "application/json")
 
             if (token != null) {
                 connection.setRequestProperty(
@@ -443,9 +436,9 @@ class MainActivity : Activity() {
 
         heading("PRIME MONEY LOAN")
 
-        line("Welcome, $name", 20f, Color.BLACK)
-        line("Employee ID: Awaiting CRM employee-code integration")
-        line("● Session active", 13f, green)
+        line(page, "Welcome, $name", 20f, Color.BLACK)
+        line(page, "Employee ID: Awaiting CRM employee-code integration")
+        line(page, "● Session active", 13f, green)
 
         val location = card("WORKING LOCATION")
         line(location, "Registered Location: Not registered")
@@ -714,6 +707,7 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (currentTab != "Home") {
             showTab("Home")
